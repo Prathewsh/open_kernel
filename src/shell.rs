@@ -1,4 +1,6 @@
-use alloc::{format, vec::Vec};
+mod calc;
+
+use alloc::format;
 use crate::{
     input, interrupts, print, println, scheduler, scheduler::TaskContext, serial_print,
     serial_println, vga_buffer,
@@ -419,38 +421,16 @@ shutdown    : powers off the system";
                 println!("usage: kill <pid>");
             }
         }
-        "calc" => {
-            let parts: Vec<&str> = args.split_whitespace().collect();
-            if parts.len() == 3 {
-                let a = parts[0].parse::<i64>();
-                let op = parts[1];
-                let b = parts[2].parse::<i64>();
-                if let (Ok(num1), Ok(num2)) = (a, b) {
-                    let res = match op {
-                        "+" => Some(num1 + num2),
-                        "-" => Some(num1 - num2),
-                        "*" => Some(num1 * num2),
-                        "/" if num2 != 0 => Some(num1 / num2),
-                        "%" if num2 != 0 => Some(num1 % num2),
-                        _ => None,
-                    };
-                    if let Some(val) = res {
-                        let msg = format!("{} {} {} = {}", num1, op, num2, val);
-                        serial_println!("{}", msg);
-                        println!("{}", msg);
-                    } else {
-                        serial_println!("calc error: invalid operator or division by zero");
-                        println!("calc error: invalid operator or division by zero");
-                    }
-                } else {
-                    serial_println!("usage: calc <num1> <+|-|*|/|%> <num2>");
-                    println!("usage: calc <num1> <+|-|*|/|%> <num2>");
-                }
-            } else {
-                serial_println!("usage: calc <num1> <+|-|*|/|%> <num2>");
-                println!("usage: calc <num1> <+|-|*|/|%> <num2>");
+        "calc" => match calc::evaluate(args) {
+            Ok((left, op, right, result)) => {
+                serial_println!("{} {} {} = {}", left, op, right, result);
+                println!("{} {} {} = {}", left, op, right, result);
             }
-        }
+            Err(message) => {
+                serial_println!("{}", message);
+                println!("{}", message);
+            }
+        },
         "panic" => {
             panic!("Kernel panic triggered via shell");
         }
