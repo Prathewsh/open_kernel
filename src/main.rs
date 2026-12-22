@@ -17,6 +17,9 @@ pub mod vga_buffer;
 pub mod vga_font;
 pub mod rtc;
 pub mod vfs;
+mod disk;
+mod graphics;
+mod mouse;
 pub mod driver;
 pub mod net;
 pub mod process_memory;
@@ -82,8 +85,9 @@ fn kernel_main(boot_info: &'static mut bootloader_api::BootInfo) -> ! {
 
     // Continue using the GOP framebuffer that OVMF configured and displayed.
     vga_buffer::init(boot_info.framebuffer);
+    graphics::init(boot_info.framebuffer);
 
-    serial_println!("open_kernel booting...");
+    serial_println!("Open Os | open_kernel booting...");
 
     // ── CPU / interrupt setup ─────────────────────────────────────────────
     gdt::init();
@@ -137,15 +141,17 @@ fn kernel_main(boot_info: &'static mut bootloader_api::BootInfo) -> ! {
     let region_count = boot_info.memory_map.iter().count();
     serial_println!("[  ] memory map: {} regions", region_count);
 
+    vfs::mount_disk();
     scheduler::init();
     serial_println!("[OK] scheduler initialized");
 
+    mouse::init();
     cpu_irq::enable();
     serial_println!("[OK] interrupts enabled — scheduler running");
 
     println!("focus this window and type: help");
 
-    shell::init();
+    shell::init(boot_info.desktop);
     scheduler::run()
 }
 

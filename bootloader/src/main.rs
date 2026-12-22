@@ -14,12 +14,11 @@ use uefi_services::println;
 #[entry]
 fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
     uefi_services::init(&mut system_table).unwrap();
-    println!("Welcome to the Custom UEFI Bootloader!");
+    let desktop = choose_mode(&mut system_table);
+    println!("  Loading Open Os (open_kernel)...");
 
     // Get the boot services instance
     let boot_services = system_table.boot_services();
-
-    println!("Attempting to locate the file system protocol...");
 
     // Open the simple file system protocol on the device the bootloader was loaded from
     let sfs_handle = boot_services
@@ -33,7 +32,6 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
     // Open the root directory
     let mut root_dir = sfs.open_volume().unwrap();
 
-    println!("Attempting to open the kernel file...");
     // Attempt to open the kernel file (assuming it's named 'kernel.elf' in the root)
     let file = match root_dir.open(
         cstr16!("kernel.elf"),
@@ -60,8 +58,6 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
     use core::slice;
     use uefi::table::boot::{AllocateType, MemoryType};
 
-    println!("Found kernel.elf! Reading file size...");
-
     let mut info_buf = vec![0; 1024];
     let info = file.get_info::<FileInfo>(&mut info_buf).unwrap();
     let file_size = info.file_size() as usize;
@@ -76,10 +72,7 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
         return Status::DEVICE_ERROR;
     }
 
-    println!("Parsing ELF...");
     let elf_file = xmas_elf::ElfFile::new(&elf_buf).expect("Failed to parse ELF");
-
-    println!("Loading ELF segments...");
 
     // First pass: find the total physical address range across all LOAD segments
     let mut load_min: u64 = u64::MAX;
@@ -107,11 +100,6 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
     let alloc_end = (load_max + 0xFFF) & !0xFFF;
     let total_pages = ((alloc_end - alloc_start) / 0x1000) as usize;
 
-    println!(
-        "  Kernel range: {:#x} - {:#x} ({} pages)",
-        alloc_start, alloc_end, total_pages
-    );
-
     let alloc_addr = boot_services
         .allocate_pages(
             AllocateType::Address(alloc_start),
@@ -135,11 +123,6 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
             if p_memsz == 0 {
                 continue;
             }
-
-            println!(
-                "  Segment: paddr={:#x}, filesz={:#x}, memsz={:#x}",
-                p_paddr, p_filesz, p_memsz
-            );
 
             let offset = ph.offset() as usize;
             let src = &elf_buf[offset..offset + p_filesz];
@@ -183,11 +166,6 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
     };
     drop(gop);
 
-    println!(
-        "Exiting boot services and jumping to kernel at {:#x}...",
-        entry_point
-    );
-
     let (_system_table, memory_map) = system_table.exit_boot_services();
 
     // Populate BootInfo
@@ -195,12 +173,14 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
         memory_map: MemoryMap::new(),
         physical_memory_offset: 0, // In a real scenario, this is where we map all physical memory
         framebuffer: FrameBufferInfo::empty(),
+        desktop: false,
     };
 
     unsafe {
         let boot_info_ptr = core::ptr::addr_of_mut!(BOOT_INFO);
         let boot_info = &mut *boot_info_ptr;
         boot_info.framebuffer = framebuffer_info;
+        boot_info.desktop = desktop;
 
         for desc in memory_map.entries() {
             let region_type = match desc.ty {
@@ -221,4 +201,24 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
             core::mem::transmute(entry_point as usize);
         kernel_entry(boot_info);
     }
+}
+
+fn choose_mode(system: &mut SystemTable<Boot>) -> bool {
+    use uefi::proto::console::text::Key;
+    let _ = system.stdout().clear();
+    println!("\n  Open Os   /   UEFI\n");
+    println!("  [1]  Desktop");
+    println!("  [2]  Terminal\n");
+    println!("  Starting Desktop in 3 seconds...\n");
+    for _ in 0..60 {
+        if let Ok(Some(Key::Printable(key))) = system.stdin().read_key() {
+            match char::from(key) {
+                '1' | '\r' => return true,
+                '2' => return false,
+                _ => {}
+            }
+        }
+        system.boot_services().stall(50_000);
+    }
+    true
 }

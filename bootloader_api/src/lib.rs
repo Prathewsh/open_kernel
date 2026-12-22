@@ -7,6 +7,7 @@ pub struct BootInfo {
     pub memory_map: MemoryMap,
     pub physical_memory_offset: u64,
     pub framebuffer: FrameBufferInfo,
+    pub desktop: bool,
 }
 
 #[derive(Debug, Clone, Copy)]

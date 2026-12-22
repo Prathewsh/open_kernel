@@ -237,6 +237,9 @@ macro_rules! println {
 
 #[doc(hidden)]
 pub fn _print(args: fmt::Arguments) {
+    if crate::shell::terminal::capture(args) {
+        return;
+    }
     use core::fmt::Write;
     x86_64::instructions::interrupts::without_interrupts(|| {
         WRITER.lock().write_fmt(args).unwrap();

@@ -24,11 +24,15 @@ def read_prompt(vm):
     return data.decode(errors="replace")
 
 
+def send(vm, line):
+    vm.stdin.write((line + "\r").encode())
+    vm.stdin.flush()
+    return read_prompt(vm)
+
+
 def check(vm):
     def command(line):
-        vm.stdin.write((line + "\r").encode())
-        vm.stdin.flush()
-        return read_prompt(vm)
+        return send(vm, line)
 
     def runs():
         output = command("ps")
@@ -37,6 +41,16 @@ def check(vm):
         return int(match[1])
 
     read_prompt(vm)
+    assert "persisted value" in command("cat /disk/note")
+    assert "persisted value" in command("run /bin/note")
+    assert "wrote to file" in command("write /disk/note updated")
+    assert "updated" in command("run /bin/note")
+    assert "Hello from ring 3!" in command("run /bin/hello")
+    assert re.search(r"\n[0-9]+\n", command("run /bin/ticks"))
+    assert "user page fault" in command("run /bin/fault")
+    assert "Hello from ring 3!" in command("run /bin/hello")
+    assert "unsupported ELF" in command("run /disk/note")
+    assert "removed" in command("rm /disk/note")
     assert "pid 2" in command("spawn demo")
     initial = runs()
     time.sleep(1.5)
@@ -54,6 +68,8 @@ def check_power(vm, reboot):
         vm.stdin.flush()
         output = read_prompt(vm)
         assert "open_kernel booting..." in output, output
+        assert "file not found" in send(vm, "cat /disk/note")
+        assert "Try: write" in send(vm, "run /bin/note")
     vm.stdin.write(b"shutdown\r")
     vm.stdin.flush()
     status = vm.wait(timeout=8)
@@ -64,7 +80,9 @@ def check_power(vm, reboot):
 def main():
     firmware = os.environ.get("OVMF_PATH", "/opt/homebrew/share/qemu/edk2-x86_64-code.fd")
     with tempfile.TemporaryDirectory() as folder:
-        disk = Path(folder)
+        volume = Path(folder) / "data.img"
+        volume.write_bytes(b"OPENKERNEL-DISK1".ljust(1024 * 1024, b"\0"))
+        disk = Path(folder) / "boot"
         boot = disk / "EFI/BOOT"
         boot.mkdir(parents=True)
         shutil.copy("bootloader/target/x86_64-unknown-uefi/debug/my_bootloader.efi",
@@ -74,6 +92,7 @@ def main():
             "qemu-system-x86_64", "-display", "none", "-monitor", "none",
             "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}",
             "-drive", f"format=raw,file=fat:rw:{disk}",
+            "-drive", f"if=ide,index=1,format=raw,file={volume}",
             "-serial", "stdio", "-machine", "pc",
         ]
         for reboot in (False, True):
@@ -82,12 +101,13 @@ def main():
                     if reboot:
                         check(vm)
                     else:
-                        read_prompt(vm)
+                        assert "mounted /disk" in read_prompt(vm)
+                        assert "wrote to file" in send(vm, "write /disk/note persisted value")
                     check_power(vm, reboot)
                 finally:
                     if vm.poll() is None:
                         vm.terminate()
-    print("Scheduler and power smoke tests passed")
+    print("Userspace, persistence, scheduler and power smoke tests passed")
 
 
 if __name__ == "__main__":

@@ -22,8 +22,13 @@ lazy_static! {
                 .set_stack_index(gdt::DOUBLE_FAULT_IST_INDEX);
         }
 
+        crate::process_memory::install_gate(&mut idt);
+        idt.invalid_opcode.set_handler_fn(invalid_opcode);
+        idt.divide_error.set_handler_fn(divide_error);
+
         // Hardware interrupts
         idt[InterruptIndex::Timer.as_u8()].set_handler_fn(timer_handler);
+        idt[44u8].set_handler_fn(mouse_handler);
         idt[InterruptIndex::Keyboard.as_u8()].set_handler_fn(keyboard_handler);
         idt[InterruptIndex::Serial1.as_u8()].set_handler_fn(serial_handler);
 
@@ -36,6 +41,16 @@ pub fn init() {
 }
 
 // ── CPU exception handlers ────────────────────────────────────────────────────
+
+extern "x86-interrupt" fn invalid_opcode(frame: InterruptStackFrame) {
+    crate::process_memory::abort_user(&frame, -6);
+    panic!("invalid kernel opcode: {:?}", frame);
+}
+
+extern "x86-interrupt" fn divide_error(frame: InterruptStackFrame) {
+    crate::process_memory::abort_user(&frame, -1);
+    panic!("kernel divide error: {:?}", frame);
+}
 
 extern "x86-interrupt" fn breakpoint_handler(stack_frame: InterruptStackFrame) {
     serial_println!("EXCEPTION: BREAKPOINT\n{:#?}", stack_frame);
@@ -53,6 +68,7 @@ extern "x86-interrupt" fn page_fault_handler(
     stack_frame: InterruptStackFrame,
     error_code: PageFaultErrorCode,
 ) {
+    crate::process_memory::abort_user(&stack_frame, -14);
     use x86_64::registers::control::Cr2;
     serial_println!("EXCEPTION: PAGE FAULT");
     serial_println!("  Accessed address : {:?}", Cr2::read());
@@ -65,6 +81,7 @@ extern "x86-interrupt" fn general_protection_fault_handler(
     stack_frame: InterruptStackFrame,
     error_code: u64,
 ) {
+    crate::process_memory::abort_user(&stack_frame, -13);
     panic!(
         "EXCEPTION: GENERAL PROTECTION FAULT (error={:#x})\n{:#?}",
         error_code, stack_frame
@@ -73,29 +90,50 @@ extern "x86-interrupt" fn general_protection_fault_handler(
 
 // ── Hardware interrupt handlers ───────────────────────────────────────────────
 
-extern "x86-interrupt" fn timer_handler(_stack_frame: InterruptStackFrame) {
+extern "x86-interrupt" fn timer_handler(stack_frame: InterruptStackFrame) {
     // Every tick: acknowledge the interrupt so the PIC sends the next one.
     scheduler::on_timer_tick();
+    if crate::shell::desktop_active()
+        && scheduler::uptime_ticks() % scheduler::TICKS_PER_SECOND == 0
+    {
+        EVENTS.lock().push(KeyEvent::Clock);
+    }
     unsafe {
         PICS.lock()
             .notify_end_of_interrupt(InterruptIndex::Timer.as_u8())
     }
+    crate::process_memory::check_timeout(&stack_frame);
 }
 
-extern "x86-interrupt" fn keyboard_handler(_stack_frame: InterruptStackFrame) {
+fn controller_byte() {
     use x86_64::instructions::port::Port;
-
-    // Read the scancode — this also clears the keyboard controller's buffer.
-    let scancode: u8 = unsafe { Port::new(0x60).read() };
-
-    // Translate scancode set 1 into shell input events.
-    if let Some(event) = scancode_to_event(scancode) {
+    let status = unsafe { Port::<u8>::new(0x64).read() };
+    if status & 1 == 0 {
+        return;
+    }
+    let data = unsafe { Port::<u8>::new(0x60).read() };
+    if status & 32 != 0 {
+        crate::mouse::byte(data);
+    } else if let Some(event) = scancode_to_event(data) {
         EVENTS.lock().push(event);
     }
+}
 
+extern "x86-interrupt" fn keyboard_handler(_: InterruptStackFrame) {
+    controller_byte();
     unsafe {
         PICS.lock()
             .notify_end_of_interrupt(InterruptIndex::Keyboard.as_u8())
+    }
+}
+extern "x86-interrupt" fn mouse_handler(_: InterruptStackFrame) {
+    controller_byte();
+    unsafe { PICS.lock().notify_end_of_interrupt(44) }
+}
+
+pub fn pointer(x: i32, y: i32, click: bool) {
+    if crate::shell::desktop_active() {
+        EVENTS.lock().push(KeyEvent::Pointer(x, y, click));
     }
 }
 
@@ -105,6 +143,9 @@ extern "x86-interrupt" fn serial_handler(_stack_frame: InterruptStackFrame) {
     while serial_received() {
         let byte: u8 = unsafe { Port::new(0x3F8).read() };
         if let Some(event) = serial_byte_to_event(byte) {
+            if crate::shell::desktop_active() {
+                SERIAL_PENDING.store(true, core::sync::atomic::Ordering::Relaxed);
+            }
             EVENTS.lock().push(event);
         }
     }
@@ -115,8 +156,24 @@ extern "x86-interrupt" fn serial_handler(_stack_frame: InterruptStackFrame) {
     }
 }
 
+static SERIAL_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub fn desktop_event() -> Option<KeyEvent> {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        if SERIAL_PENDING.swap(false, core::sync::atomic::Ordering::Relaxed) {
+            Some(KeyEvent::Escape)
+        } else {
+            EVENTS.lock().pop()
+        }
+    })
+}
+
 #[derive(Clone, Copy)]
-enum KeyEvent {
+pub enum KeyEvent {
+    Navigation(u8),
+    Clock,
+    Escape,
+    Pointer(i32, i32, bool),
     Char(char),
     Backspace,
     Enter,
@@ -124,6 +181,7 @@ enum KeyEvent {
 
 fn handle_key_event(event: KeyEvent) {
     match event {
+        KeyEvent::Navigation(_) | KeyEvent::Clock | KeyEvent::Escape | KeyEvent::Pointer(..) => {}
         KeyEvent::Char(ch) => {
             input::push_char(ch);
             serial_print!("{}", ch);
@@ -219,11 +277,29 @@ fn serial_byte_to_event(byte: u8) -> Option<KeyEvent> {
 
 /// Minimal scancode-set-1 → input events for keys a–z, 0–9, space, Enter, and Backspace.
 fn scancode_to_event(scancode: u8) -> Option<KeyEvent> {
-    // High bit set = key release; ignore it.
+    use core::sync::atomic::{AtomicU8, Ordering};
+    static SHIFT: AtomicU8 = AtomicU8::new(0);
+    match scancode {
+        0x2a | 0x36 => {
+            SHIFT.fetch_or(if scancode == 0x2a { 1 } else { 2 }, Ordering::Relaxed);
+            return None;
+        }
+        0xaa | 0xb6 => {
+            SHIFT.fetch_and(if scancode == 0xaa { 2 } else { 1 }, Ordering::Relaxed);
+            return None;
+        }
+        _ => {}
+    }
     if scancode & 0x80 != 0 {
         return None;
     }
     let event = match scancode {
+        0x47..=0x53 if crate::shell::desktop_active() => KeyEvent::Navigation(scancode),
+        0x01 => KeyEvent::Escape,
+        0x0d => KeyEvent::Char('='),
+        0x27 => KeyEvent::Char(';'),
+        0x33 => KeyEvent::Char(','),
+        0x0F if crate::shell::desktop_active() => KeyEvent::Char('\t'),
         0x02..=0x0A => KeyEvent::Char((b'1' + (scancode - 0x02)) as char), // 1–9
         0x0B => KeyEvent::Char('0'),
         0x10 => KeyEvent::Char('q'),
@@ -252,10 +328,24 @@ fn scancode_to_event(scancode: u8) -> Option<KeyEvent> {
         0x30 => KeyEvent::Char('b'),
         0x31 => KeyEvent::Char('n'),
         0x32 => KeyEvent::Char('m'),
+        0x35 => KeyEvent::Char('/'),
+        0x34 => KeyEvent::Char('.'),
+        0x0C => KeyEvent::Char('-'),
         0x39 => KeyEvent::Char(' '),
         0x1C => KeyEvent::Enter,
         0x0E => KeyEvent::Backspace,
         _ => return None,
     };
+    if SHIFT.load(Ordering::Relaxed) != 0 {
+        if let KeyEvent::Char(c) = event {
+            let normal = "1234567890-=;,./";
+            let shifted = b"!@#$%^&*()_+:<>?";
+            return Some(KeyEvent::Char(
+                normal
+                    .find(c)
+                    .map_or(c.to_ascii_uppercase(), |i| shifted[i] as char),
+            ));
+        }
+    }
     Some(event)
 }

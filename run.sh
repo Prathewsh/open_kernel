@@ -29,8 +29,9 @@ cp "${BOOTLOADER_DIR}/target/x86_64-unknown-uefi/debug/my_bootloader.efi" "${MNT
 # Copy the kernel to the root of the virtual partition
 cp target/x86_64-open_kernel/debug/open_kernel "${MNT_DIR}/kernel.elf"
 
-echo "🚀 Running in QEMU..."
-echo "⌨️  Type shell commands in this terminal or click the QEMU window."
+echo "🚀 Starting Open Os in QEMU..."
+echo "UEFI menu: 1 Desktop (default) | 2 Terminal"
+echo "Click Terminal in the dock or press 4. Esc opens the full-screen shell."
 echo "    Press Ctrl-C to stop QEMU."
 # Note: You need the OVMF UEFI firmware. 
 # macOS: brew install qemu (includes OVMF) -> /opt/homebrew/share/qemu/edk2-x86_64-code.fd
@@ -46,9 +47,17 @@ else
     exit 1
 fi
 
+# Keep the data volume outside the disposable FAT boot tree.
+DATA_IMG="${BUILD_DIR}/data.img"
+if [ ! -e "$DATA_IMG" ]; then
+    (set -C; printf 'OPENKERNEL-DISK1' > "$DATA_IMG")
+    dd if=/dev/zero of="$DATA_IMG" bs=512 seek=2047 count=1 conv=notrunc 2>/dev/null
+fi
+
 qemu-system-x86_64 \
     -drive if=pflash,format=raw,readonly=on,file="${OVMF_PATH}" \
     -drive format=raw,file=fat:rw:"${MNT_DIR}" \
+    -drive if=ide,index=1,format=raw,file="${DATA_IMG}" \
     -serial stdio \
     -machine pc \
     -k en-us 2>&1 | tee serial.log

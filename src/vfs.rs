@@ -43,17 +43,20 @@ impl FileSystem {
         self.mkdir("config");
         self.mkdir("bin");
         self.mkdir("home");
+        for (name, binary) in crate::process_memory::APPS {
+            self.write_file(name, binary);
+        }
         self.write_file(
             "config/system.conf",
-            b"[system]\nos_name = open_kernel\nversion = 0.1.0\narch = x86_64\n",
+            b"[system]\nos_name = Open Os\nversion = 0.1.0\narch = x86_64\n",
         );
         self.write_file(
             "readme.txt",
-            b"Welcome to open_kernel OS in-memory VFS!\n",
+            b"Welcome to the Open Os in-memory filesystem!\n",
         );
         self.write_file(
             "bin/init",
-            b"#!/bin/sh\necho booting open_kernel...\n",
+            b"#!/bin/sh\necho booting Open Os...\n",
         );
     }
 
@@ -197,6 +200,28 @@ lazy_static! {
     pub static ref CURRENT_DIR: Mutex<String> = Mutex::new(String::from("/"));
 }
 
+static DISK: Mutex<Option<crate::disk::Volume>> = Mutex::new(None);
+
+pub fn mount_disk() {
+    let mut fs = FS.lock();
+    match crate::disk::Volume::mount(&mut fs) {
+        Ok(volume) => {
+            *DISK.lock() = Some(volume);
+            crate::serial_println!("[OK] mounted /disk");
+        }
+        Err(()) => {
+            fs.remove("disk");
+            crate::serial_println!("[--] /disk unavailable");
+        }
+    }
+}
+
+fn persist(path: &str, data: Option<&[u8]>) -> bool {
+    if path == "/disk" { return false; }
+    let Some(name) = path.strip_prefix("/disk/") else { return true; };
+    DISK.lock().as_mut().is_some_and(|volume| volume.update(name, data))
+}
+
 pub fn get_current_directory() -> String {
     CURRENT_DIR.lock().clone()
 }
@@ -294,18 +319,18 @@ pub fn read_file_string(path: &str) -> Option<String> {
 pub fn write_file_string(path: &str, content: &str) -> bool {
     let resolved = resolve_path(path);
     let mut fs = FS.lock();
-    fs.write_file(&resolved, content.as_bytes())
+    persist(&resolved, Some(content.as_bytes())) && fs.write_file(&resolved, content.as_bytes())
 }
 
 pub fn create_dir(path: &str) -> bool {
     let resolved = resolve_path(path);
     let mut fs = FS.lock();
-    fs.mkdir(&resolved)
+    resolved != "/disk" && !resolved.starts_with("/disk/") && fs.mkdir(&resolved)
 }
 
 pub fn remove_node(path: &str) -> bool {
     let resolved = resolve_path(path);
     let mut fs = FS.lock();
-    fs.remove(&resolved)
+    persist(&resolved, None) && fs.remove(&resolved)
 }
                         

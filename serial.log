@@ -1,25 +1,22 @@
 [2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1,0x1)/Ata(Primary,Master,0x0)
 BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1,0x1)/Ata(Primary,Master,0x0)
-Welcome to the Custom UEFI Bootloader!
-Attempting to locate the file system protocol...
-Attempting to open the kernel file...
-Found kernel.elf! Reading file size...
-Parsing ELF...
-Loading ELF segments...
-  Kernel range: 0x200000 - 0x286000 (134 pages)
-  Segment: paddr=0x200000, filesz=0x6af2c, memsz=0x6af2c
-  Segment: paddr=0x26af30, filesz=0xc5d4, memsz=0xc5d4
-  Segment: paddr=0x277508, filesz=0xd0, memsz=0xd0
-  Segment: paddr=0x2775d8, filesz=0x7fe8, memsz=0xe298
-Exiting boot services and jumping to kernel at 0x219f30...
-open_kernel booting...
+[2J[01;01H
+  Open Os   /   UEFI
+
+  [1]  Desktop
+  [2]  Terminal
+
+  Starting Desktop in 3 seconds...
+
+  Loading Open Os (open_kernel)...
+Open Os | open_kernel booting...
 [OK] GDT + TSS
 [OK] IDT
 [OK] PIC  (IRQs → IDT[32..47])
 EXCEPTION: BREAKPOINT
 InterruptStackFrame {
     instruction_pointer: VirtAddr(
-        0x2160f1,
+        0x23c511,
     ),
     code_segment: SegmentSelector {
         index: 1,
@@ -29,7 +26,7 @@ InterruptStackFrame {
         PARITY_FLAG | 0x2,
     ),
     stack_pointer: VirtAddr(
-        0x7e64ed8,
+        0x7e64f88,
     ),
     stack_segment: SegmentSelector {
         index: 2,
@@ -41,18 +38,22 @@ InterruptStackFrame {
 [OK] Box<u64>  = 0xdeadbeef  (@ 0x444444440000)
 [OK] Vec<u32>  = [0, 1, 4, 9, 16, 25, 36, 49]
 [OK] String    = "hello from the kernel heap"
-[  ] memory map: 105 regions
+[  ] memory map: 104 regions
+[OK] mounted /disk
 [OK] scheduler: PIT 100 Hz, shell pid 1
 [OK] scheduler initialized
+[OK] PS/2 mouse
 [OK] interrupts enabled — scheduler running
 [OK] shell ready
-root:/> sysinfo
-___   _  __   root@open_kernel
-   / _ \ | |/ /   ----------------
-  | | | || ' /    Kernel: open_kernel 0.1.0
-  | |_| || . \    Arch:   x86_64
-   \___/ |_|\_\   Uptime: 407 ticks
-                  Heap: 384 / 262144 B (261760 free)
-                  Shell: custom (vfs enabled)
-root:/> shutdown
+[OK] desktop ready (ring 3)
+root:/> ls /bin
+Directory listing [/bin]:
+  note
+  hello
+  ticks
+  fault
+  init
+run /bin/note
+hello worlds are u ok ?
+shutdown
 shutting down system...

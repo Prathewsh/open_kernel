@@ -15,6 +15,8 @@ lazy_static! {
             let stack_start = VirtAddr::from_ptr(core::ptr::addr_of!(STACK));
             stack_start + STACK_SIZE as u64
         };
+        static mut ENTRY_STACK: [u8; 32768] = [0; 32768];
+        tss.privilege_stack_table[0] = VirtAddr::from_ptr(core::ptr::addr_of!(ENTRY_STACK)) + 32768u64;
         tss
     };
 }
@@ -30,6 +32,10 @@ lazy_static! {
         let mut gdt = GlobalDescriptorTable::new();
         let code_selector = gdt.append(Descriptor::kernel_code_segment());
         let data_selector = gdt.append(Descriptor::kernel_data_segment());
+        // Keep the selectors in sync with the iretq frame in user.S.
+        assert_eq!(data_selector.0, 0x10);
+        assert_eq!(gdt.append(Descriptor::user_data_segment()).0, 0x1b);
+        assert_eq!(gdt.append(Descriptor::user_code_segment()).0, 0x23);
         let tss_selector = gdt.append(Descriptor::tss_segment(&TSS));
         (
             gdt,

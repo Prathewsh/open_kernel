@@ -1,18 +1,87 @@
 mod calc;
+pub(crate) mod terminal;
 
-use alloc::format;
 use crate::{
     input, interrupts, print, println, scheduler, scheduler::TaskContext, serial_print,
     serial_println, vga_buffer,
 };
+use alloc::format;
 
-pub fn init() {
+use core::sync::atomic::{AtomicBool, Ordering};
+static DESKTOP: AtomicBool = AtomicBool::new(false);
+static CURSOR: Mutex<crate::graphics::Cursor> = Mutex::new(crate::graphics::Cursor::new());
+
+pub fn desktop_active() -> bool {
+    DESKTOP.load(Ordering::Relaxed)
+}
+
+fn desktop_event(event: interrupts::KeyEvent) {
+    use interrupts::KeyEvent;
+    let mut cursor = CURSOR.lock();
+    cursor.hide();
+    let code = match event {
+        KeyEvent::Pointer(dx, dy, click) => {
+            cursor.show(dx, dy);
+            if !click {
+                return;
+            }
+            cursor.hide();
+            1 << 63 | (cursor.x as u64) << 32 | cursor.y as u64
+        }
+        KeyEvent::Char(c) => c as u64,
+        KeyEvent::Clock => 256,
+        KeyEvent::Navigation(scan) => 512 + scan as u64,
+        KeyEvent::Escape => 27,
+        KeyEvent::Enter => 13,
+        KeyEvent::Backspace => 8,
+    };
+    let mut result = crate::process_memory::desktop(code);
+    if result == Ok(2) {
+        terminal::execute();
+        result = crate::process_memory::desktop(257);
+    }
+    match result {
+        Ok(0) => {
+            cursor.show(0, 0);
+            DESKTOP.store(true, Ordering::Relaxed);
+            if code == 0 {
+                serial_println!("[OK] desktop ready (ring 3)");
+            }
+        }
+        status => {
+            DESKTOP.store(false, Ordering::Relaxed);
+            vga_buffer::clear_screen();
+            if status != Ok(1) {
+                serial_println!("desktop failure: {:?}", status);
+            }
+            println!("Open Os terminal | desktop to return");
+            if code != 0 {
+                print!(
+                    "{}:{}> ",
+                    *PROMPT.lock(),
+                    crate::vfs::get_current_directory()
+                );
+            }
+        }
+    }
+}
+
+pub fn init(desktop: bool) {
     serial_println!("[OK] shell ready");
-    println!("open_kernel shell ready");
+    println!("Open Os shell ready");
+    if desktop {
+        desktop_event(interrupts::KeyEvent::Char('\0'));
+    }
     print_prompt();
 }
 
 pub fn run_once() {
+    if desktop_active() {
+        if let Some(event) = interrupts::desktop_event() {
+            desktop_event(event);
+        }
+        return;
+    }
     interrupts::process_input();
 
     let line = input::pop_line();
@@ -32,14 +101,17 @@ use lazy_static::lazy_static;
 use spin::Mutex;
 
 lazy_static! {
-    static ref PROMPT: Mutex<alloc::string::String> = Mutex::new(alloc::string::String::from("root"));
+    static ref PROMPT: Mutex<alloc::string::String> =
+        Mutex::new(alloc::string::String::from("root"));
 }
 
 fn print_prompt() {
     let p = PROMPT.lock();
     let pwd = crate::vfs::get_current_directory();
     serial_print!("{}:{}> ", *p, pwd);
-    print!("{}:{}> ", *p, pwd);
+    if !desktop_active() {
+        print!("{}:{}> ", *p, pwd);
+    }
 }
 
 fn handle_command(cmd: &str) {
@@ -55,7 +127,9 @@ fn handle_command(cmd: &str) {
 sysinfo     : shows detailed system info
 meminfo     : displays heap memory stats
 cpuid       : displays CPU hardware info
-vmap        : displays per-process virtual memory spaces & page tables
+desktop     : open the graphical desktop
+run <path>  : execute a user ELF (try run /bin/hello)
+vmap        : show kernel and foreground page tables
 drivers     : lists storage & graphics drivers in driver model
 ifconfig    : displays network stack interface configuration
 ping <ip>   : sends ICMP echo requests over network stack
@@ -90,6 +164,18 @@ shutdown    : powers off the system";
             serial_println!("{}", help_text);
             println!("{}", help_text);
         }
+        "desktop" => desktop_event(interrupts::KeyEvent::Char('\0')),
+        "run" => {
+            let msg = match crate::process_memory::run(args) {
+                Ok(0) => return,
+                Ok(-14) => format!("run: user page fault"),
+                Ok(-100) => format!("run: time limit exceeded"),
+                Ok(code) => format!("run: exit status {}", code),
+                Err(reason) => format!("run: {}", reason),
+            };
+            serial_println!("{}", msg);
+            println!("{}", msg);
+        }
         "drivers" => {
             crate::driver::print_drivers();
         }
@@ -113,15 +199,14 @@ shutdown    : powers off the system";
             println!("{}", msg);
         }
         "uname" => {
-            serial_println!("open_kernel 0.1.0 x86_64 bare-metal");
-            println!("open_kernel 0.1.0 x86_64 bare-metal");
+            serial_println!("Open Os 0.1.0 / open_kernel 0.1.0 / x86_64");
+            println!("Open Os 0.1.0 / open_kernel 0.1.0 / x86_64");
         }
         "sysinfo" => {
             let ticks = scheduler::uptime_ticks();
             let (used, free) = crate::allocator::heap_stats();
-            let sysinfo_text = format!("\
-    ___   _  __   root@open_kernel
-   / _ \\ | |/ /   ----------------
+            let sysinfo_text = format!("    ___   _  __   root@open-os
+   / _ \\ | |/ /   OS:     Open Os
   | | | || ' /    Kernel: open_kernel 0.1.0
   | |_| || . \\    Arch:   x86_64
    \\___/ |_|\\_\\   Uptime: {} ticks
