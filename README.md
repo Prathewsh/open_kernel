@@ -1,14 +1,14 @@
 # open_kernel
 
-A bare-metal Rust kernel for `x86_64` - no standard library, no operating system underneath. Built from scratch using Rust nightly with a custom target, hand-wired drivers, and a fully custom UEFI bootloader.
+open_kernel is a **minimal operating system** for `x86_64` with a custom kernel built from scratch in Rust. It boots independently without Linux, Windows, or macOS underneath it.
 
-This project is currently a kernel, not a full desktop/server operating system. It boots, initializes core hardware and memory services, and runs a small cooperative task scheduler inside the kernel itself.
+A custom UEFI bootloader loads the kernel, which initializes hardware, sets up memory management, and starts a cooperative task scheduler. The shell and all tasks currently run in kernel space.
 
 ```text
     ___   _  __   root@open_kernel
    / _ \ | |/ /   ----------------
-  | | | || ' /    OS: open_kernel 0.1.0 x86_64
-  | |_| || . \    Kernel: 0.1.0-baremetal
+  | | | || ' /    Kernel: open_kernel 0.1.0
+  | |_| || . \    Arch:   x86_64
    \___/ |_|\_\   Uptime: 165 ticks
                   Heap: 384 / 262144 B (261760 free)
                   Shell: custom (vfs enabled)
@@ -28,6 +28,19 @@ This project is currently a kernel, not a full desktop/server operating system. 
 - Hardware soft reset (`reboot`) and QEMU ACPI poweroff (`shutdown`).
 - Interactive shell featuring custom prompt (`prompt`), VGA themes (`color`), ASCII matrix rain (`matrix`), basic calculator (`calc`), and guessing game (`guess`).
 - Outputs to both the UEFI GOP framebuffer and a UART serial port simultaneously.
+
+## Scheduling and input
+
+The PIT drives a 100 Hz tick. The scheduler runs ready tasks in round-robin order
+and halts the CPU when all tasks are waiting. Tasks share the kernel stack and
+must return control voluntarily. The shell waits for keyboard or COM1 input.
+Interrupt handlers enqueue up to 256 events. The shell handles echo and line
+editing. When full, the queue drops new events and counts them in `irqstat`.
+
+Try `spawn demo`, then run `ps` a few seconds apart. The worker wakes once
+per second and its run count increases. Use `kill 2` to remove the first worker.
+PID 1 is the protected shell. The eight slots support seven workers, and
+replacement workers receive fresh PIDs.
 
 ## Building and running
 

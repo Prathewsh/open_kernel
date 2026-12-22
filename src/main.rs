@@ -140,13 +140,12 @@ fn kernel_main(boot_info: &'static mut bootloader_api::BootInfo) -> ! {
     scheduler::init();
     serial_println!("[OK] scheduler initialized");
 
-    shell::init();
-
     cpu_irq::enable();
     serial_println!("[OK] interrupts enabled — scheduler running");
 
     println!("focus this window and type: help");
 
+    shell::init();
     scheduler::run()
 }
 

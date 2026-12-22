@@ -13,8 +13,7 @@ pub fn init() {
 }
 
 pub fn run_once() {
-    interrupts::poll_keyboard();
-    poll_serial_input();
+    interrupts::process_input();
 
     let line = input::pop_line();
 
@@ -26,16 +25,7 @@ pub fn run_once() {
 
 pub fn task(ctx: &mut TaskContext) {
     run_once();
-    ctx.yield_now();
-}
-
-fn poll_serial_input() {
-    while serial_received() {
-        let byte = unsafe { x86_64::instructions::port::Port::<u8>::new(0x3F8).read() };
-        if let Some(event) = serial_byte_to_event(byte) {
-            handle_input_event(event);
-        }
-    }
+    ctx.wait_for_input();
 }
 
 use lazy_static::lazy_static;
@@ -50,47 +40,6 @@ fn print_prompt() {
     let pwd = crate::vfs::get_current_directory();
     serial_print!("{}:{}> ", *p, pwd);
     print!("{}:{}> ", *p, pwd);
-}
-
-enum InputEvent {
-    Char(char),
-    Backspace,
-    Enter,
-}
-
-fn handle_input_event(event: InputEvent) {
-    match event {
-        InputEvent::Char(ch) => {
-            input::push_char(ch);
-            serial_print!("{}", ch);
-            print!("{}", ch);
-        }
-        InputEvent::Backspace => {
-            if input::backspace() {
-                serial_print!("\x08 \x08");
-                print!("\x08");
-            }
-        }
-        InputEvent::Enter => {
-            input::commit_line();
-            serial_println!();
-            println!();
-        }
-    }
-}
-
-fn serial_received() -> bool {
-    let status = unsafe { x86_64::instructions::port::Port::<u8>::new(0x3FD).read() };
-    status & 1 != 0
-}
-
-fn serial_byte_to_event(byte: u8) -> Option<InputEvent> {
-    match byte {
-        b'\r' | b'\n' => Some(InputEvent::Enter),
-        0x08 | 0x7f => Some(InputEvent::Backspace),
-        b' '..=b'~' => Some(InputEvent::Char(byte as char)),
-        _ => None,
-    }
 }
 
 fn handle_command(cmd: &str) {
@@ -112,6 +61,7 @@ ifconfig    : displays network stack interface configuration
 ping <ip>   : sends ICMP echo requests over network stack
 netstat     : displays active network sockets
 modifiers   : displays keyboard modifier states (Shift/Ctrl/Alt)
+irqstat     : timer and input queue statistics
 uptime      : shows system uptime (HH:MM:SS)
 time        : shows current time
 date        : shows current date
@@ -135,7 +85,7 @@ spawn [name]: creates new background task
 kill <pid>  : terminates running task by PID
 clear       : clears the screen
 panic       : triggers kernel panic test
-reboot      : restarts the system
+reboot      : restarts the system (alias: restart)
 shutdown    : powers off the system";
             serial_println!("{}", help_text);
             println!("{}", help_text);
@@ -172,8 +122,8 @@ shutdown    : powers off the system";
             let sysinfo_text = format!("\
     ___   _  __   root@open_kernel
    / _ \\ | |/ /   ----------------
-  | | | || ' /    OS: open_kernel 0.1.0 x86_64
-  | |_| || . \\    Kernel: 0.1.0-baremetal
+  | | | || ' /    Kernel: open_kernel 0.1.0
+  | |_| || . \\    Arch:   x86_64
    \\___/ |_|\\_\\   Uptime: {} ticks
                   Heap: {} / {} B ({} free)
                   Shell: custom (vfs enabled)", ticks, used, crate::allocator::HEAP_SIZE, free);
@@ -188,9 +138,15 @@ shutdown    : powers off the system";
             serial_println!("{}", msg);
             println!("{}", msg);
         }
+        "irqstat" => {
+            let msg = format!("timer: {} ticks ({} Hz), dropped input events: {}",
+                scheduler::uptime_ticks(), scheduler::TICKS_PER_SECOND, interrupts::dropped_events());
+            serial_println!("{}", msg);
+            println!("{}", msg);
+        }
         "uptime" => {
             let ticks = scheduler::uptime_ticks();
-            let total_secs = ticks / 20;
+            let total_secs = ticks / scheduler::TICKS_PER_SECOND;
             let hours = total_secs / 3600;
             let mins = (total_secs % 3600) / 60;
             let secs = total_secs % 60;
@@ -344,18 +300,18 @@ shutdown    : powers off the system";
             println!("{}", args);
         }
         "ps" | "tasks" => {
-            serial_println!("pid state     runs name");
-            println!("pid state     runs name");
+            serial_println!("pid state       runs name");
+            println!("pid state       runs name");
             scheduler::snapshot_tasks(|task| {
                 serial_println!(
-                    "{:>3} {:<8?} {:>4} {}",
+                    "{:>3} {:<10?} {:>4} {}",
                     task.id,
                     task.state,
                     task.runs,
                     task.name
                 );
                 println!(
-                    "{:>3} {:<8?} {:>4} {}",
+                    "{:>3} {:<10?} {:>4} {}",
                     task.id, task.state, task.runs, task.name
                 );
             });
@@ -396,7 +352,7 @@ shutdown    : powers off the system";
         }
         "spawn" => {
             let name = if args.is_empty() { "user-task" } else { args };
-            if let Some(id) = scheduler::spawn_task("user-worker") {
+            if let Some(id) = scheduler::spawn_task(name) {
                 let msg = format!("Spawned task '{}' with pid {}", name, id);
                 serial_println!("{}", msg);
                 println!("{}", msg);
@@ -412,7 +368,7 @@ shutdown    : powers off the system";
                     serial_println!("{}", msg);
                     println!("{}", msg);
                 } else {
-                    let msg = format!("Failed to kill pid {}: invalid pid or finished", pid);
+                    let msg = format!("Failed to kill pid {}: unknown or protected task", pid);
                     serial_println!("{}", msg);
                     println!("{}", msg);
                 }
@@ -434,7 +390,7 @@ shutdown    : powers off the system";
         "panic" => {
             panic!("Kernel panic triggered via shell");
         }
-        "reboot" => {
+        "reboot" | "restart" => {
             serial_println!("rebooting system...");
             println!("rebooting system...");
             unsafe {
@@ -444,10 +400,9 @@ shutdown    : powers off the system";
         "shutdown" => {
             serial_println!("shutting down system...");
             println!("shutting down system...");
-            unsafe {
-                x86_64::instructions::port::Port::<u16>::new(0x604).write(0x2000);
-                x86_64::instructions::port::Port::<u16>::new(0x4004).write(0x3400);
-                x86_64::instructions::port::Port::<u16>::new(0x600).write(0x3400);
+            if !request_poweroff() {
+                serial_println!("shutdown failed: QEMU PIIX4 power management unavailable");
+                println!("shutdown failed: QEMU PIIX4 power management unavailable");
             }
         }
         other => {
@@ -469,4 +424,29 @@ fn get_cpuid_vendor() -> &'static str {
         b"TCGTCGTCGTCG" => "TCG (QEMU Virtual CPU)",
         _ => "x86_64 Compatible CPU",
     }
+}
+
+// QEMU's pc machine places the PIIX4 power controller at PCI 00:01.3.
+// Firmware assigns PMBASE, so the PM1 control port can change between boots.
+fn request_poweroff() -> bool {
+    use x86_64::instructions::{interrupts, port::Port};
+
+    interrupts::without_interrupts(|| unsafe {
+        let mut address = Port::<u32>::new(0xcf8);
+        let mut data = Port::<u32>::new(0xcfc);
+        let mut read = |offset: u32| {
+            address.write(0x8000_0b00 | offset);
+            data.read()
+        };
+        if read(0) != 0x7113_8086 || read(0x80) & 1 == 0 {
+            return false;
+        }
+        let base = (read(0x40) & 0xffc0) as u16;
+        if base == 0 {
+            return false;
+        }
+        // PM1_CNT: QEMU uses SLP_TYP 0 for S5, with SLP_EN at bit 13.
+        Port::<u16>::new(base + 4).write(1 << 13);
+        true
+    })
 }

@@ -90,7 +90,7 @@ extern "x86-interrupt" fn keyboard_handler(_stack_frame: InterruptStackFrame) {
 
     // Translate scancode set 1 into shell input events.
     if let Some(event) = scancode_to_event(scancode) {
-        handle_key_event(event);
+        EVENTS.lock().push(event);
     }
 
     unsafe {
@@ -105,7 +105,7 @@ extern "x86-interrupt" fn serial_handler(_stack_frame: InterruptStackFrame) {
     while serial_received() {
         let byte: u8 = unsafe { Port::new(0x3F8).read() };
         if let Some(event) = serial_byte_to_event(byte) {
-            handle_key_event(event);
+            EVENTS.lock().push(event);
         }
     }
 
@@ -115,6 +115,7 @@ extern "x86-interrupt" fn serial_handler(_stack_frame: InterruptStackFrame) {
     }
 }
 
+#[derive(Clone, Copy)]
 enum KeyEvent {
     Char(char),
     Backspace,
@@ -142,18 +143,62 @@ fn handle_key_event(event: KeyEvent) {
     }
 }
 
-pub fn poll_keyboard() {
-    while keyboard_data_ready() {
-        let scancode = unsafe { x86_64::instructions::port::Port::<u8>::new(0x60).read() };
-        if let Some(event) = scancode_to_event(scancode) {
-            handle_key_event(event);
+// Interrupt producers never allocate or take a console lock. The consumer
+// masks local interrupts only while accessing the queue.
+const CAPACITY: usize = 256;
+struct Events {
+    slots: [Option<KeyEvent>; CAPACITY],
+    head: usize,
+    len: usize,
+    dropped: u64,
+}
+
+impl Events {
+    fn push(&mut self, event: KeyEvent) {
+        if self.len == CAPACITY {
+            self.dropped = self.dropped.saturating_add(1);
+            return;
         }
+        self.slots[(self.head + self.len) % CAPACITY] = Some(event);
+        self.len += 1;
+    }
+
+    fn pop(&mut self) -> Option<KeyEvent> {
+        if self.len == 0 {
+            return None;
+        }
+        let event = self.slots[self.head].take();
+        self.head = (self.head + 1) % CAPACITY;
+        self.len -= 1;
+        event
     }
 }
 
-fn keyboard_data_ready() -> bool {
-    let status = unsafe { x86_64::instructions::port::Port::<u8>::new(0x64).read() };
-    status & 1 != 0
+static EVENTS: spin::Mutex<Events> = spin::Mutex::new(Events {
+    slots: [None; CAPACITY],
+    head: 0,
+    len: 0,
+    dropped: 0,
+});
+
+pub fn input_pending() -> bool {
+    x86_64::instructions::interrupts::without_interrupts(|| EVENTS.lock().len != 0)
+}
+
+pub fn dropped_events() -> u64 {
+    x86_64::instructions::interrupts::without_interrupts(|| EVENTS.lock().dropped)
+}
+
+pub fn process_input() {
+    // Bound dispatch time and execute each command before echoing the next.
+    for _ in 0..64 {
+        let event = x86_64::instructions::interrupts::without_interrupts(|| EVENTS.lock().pop());
+        let Some(event) = event else { break };
+        handle_key_event(event);
+        if matches!(event, KeyEvent::Enter) {
+            break;
+        }
+    }
 }
 
 fn serial_received() -> bool {
