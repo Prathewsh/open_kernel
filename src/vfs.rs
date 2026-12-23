@@ -54,10 +54,7 @@ impl FileSystem {
             "readme.txt",
             b"Welcome to the Open Os in-memory filesystem!\n",
         );
-        self.write_file(
-            "bin/init",
-            b"#!/bin/sh\necho booting Open Os...\n",
-        );
+        self.write_file("bin/init", b"#!/bin/sh\necho booting Open Os...\n");
     }
 
     fn find_node_mut<'a>(&'a mut self, path: &str) -> Option<&'a mut VfsNode> {
@@ -216,12 +213,6 @@ pub fn mount_disk() {
     }
 }
 
-fn persist(path: &str, data: Option<&[u8]>) -> bool {
-    if path == "/disk" { return false; }
-    let Some(name) = path.strip_prefix("/disk/") else { return true; };
-    DISK.lock().as_mut().is_some_and(|volume| volume.update(name, data))
-}
-
 pub fn get_current_directory() -> String {
     CURRENT_DIR.lock().clone()
 }
@@ -313,24 +304,160 @@ pub fn print_tree() {
 pub fn read_file_string(path: &str) -> Option<String> {
     let resolved = resolve_path(path);
     let mut fs = FS.lock();
-    fs.read_file(&resolved).and_then(|bytes| String::from_utf8(bytes).ok())
+    fs.read_file(&resolved)
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+}
+
+fn directory(fs: &mut FileSystem, path: &str) -> bool {
+    matches!(fs.find_node_mut(path), Some(VfsNode::Directory { .. }))
+}
+
+fn store(path: &str, file: Option<&[u8]>, exclusive: bool) -> bool {
+    let mut fs = FS.lock();
+    if path == "/disk"
+        || directory(&mut fs, path)
+        || (exclusive && fs.find_node_mut(path).is_some())
+    {
+        return false;
+    }
+    if let Some(relative) = path.strip_prefix("/disk/") {
+        let parent = path.rsplit_once('/').unwrap().0;
+        if !directory(&mut fs, parent)
+            || DISK
+                .lock()
+                .as_mut()
+                .and_then(|v| v.store(relative, file))
+                .is_none()
+        {
+            return false;
+        }
+    }
+    match file {
+        Some(data) => fs.write_file(path, data),
+        None => fs.mkdir(path),
+    }
 }
 
 pub fn write_file_string(path: &str, content: &str) -> bool {
-    let resolved = resolve_path(path);
-    let mut fs = FS.lock();
-    persist(&resolved, Some(content.as_bytes())) && fs.write_file(&resolved, content.as_bytes())
+    store(&resolve_path(path), Some(content.as_bytes()), false)
 }
 
 pub fn create_dir(path: &str) -> bool {
-    let resolved = resolve_path(path);
-    let mut fs = FS.lock();
-    resolved != "/disk" && !resolved.starts_with("/disk/") && fs.mkdir(&resolved)
+    store(&resolve_path(path), None, true)
 }
 
 pub fn remove_node(path: &str) -> bool {
-    let resolved = resolve_path(path);
+    let path = resolve_path(path);
+    if path == "/disk" {
+        return false;
+    }
     let mut fs = FS.lock();
-    persist(&resolved, None) && fs.remove(&resolved)
+    if let Some(relative) = path.strip_prefix("/disk/") {
+        if fs
+            .list_directory(&path)
+            .is_some_and(|items| !items.is_empty())
+            || DISK
+                .lock()
+                .as_mut()
+                .and_then(|v| v.remove(relative))
+                .is_none()
+        {
+            return false;
+        }
+        let mut cwd = CURRENT_DIR.lock();
+        if *cwd == path {
+            *cwd = path.rsplit_once('/').unwrap().0.into();
+        }
+    }
+    fs.remove(&path)
 }
-                        
+
+fn relocate(from: &str, to: &str) -> Option<()> {
+    let mut fs = FS.lock();
+    let (parent, name) = to.rsplit_once('/')?;
+    if !directory(&mut fs, parent) || fs.find_node_mut(to).is_some() {
+        return None;
+    }
+    let (old, leaf) = from.rsplit_once('/')?;
+    let Some(VfsNode::Directory { children, .. }) = fs.find_node_mut(old) else {
+        return None;
+    };
+    let idx = children.iter().position(|item| item.name() == leaf)?;
+    DISK.lock()
+        .as_mut()?
+        .rename(from.strip_prefix("/disk/")?, to.strip_prefix("/disk/")?)?;
+    let mut node = children.remove(idx);
+    match &mut node {
+        VfsNode::File { name: n, .. } | VfsNode::Directory { name: n, .. } => *n = name.into(),
+    }
+    let Some(VfsNode::Directory { children, .. }) = fs.find_node_mut(parent) else {
+        unreachable!()
+    };
+    children.push(node);
+    let mut cwd = CURRENT_DIR.lock();
+    if *cwd == from || cwd.starts_with(&alloc::format!("{from}/")) {
+        cwd.replace_range(..from.len(), to);
+    }
+    Some(())
+}
+
+fn disk_path(bytes: &[u8]) -> Option<String> {
+    let end = bytes.iter().position(|b| *b == 0)?;
+    let name = core::str::from_utf8(&bytes[..end]).ok()?;
+    if name.is_empty() {
+        return Some("/disk".into());
+    }
+    name.split('/')
+        .all(crate::disk::valid)
+        .then(|| alloc::format!("/disk/{name}"))
+}
+
+// Desktop file requests use paths relative to /disk. The first 256 bytes
+// hold the path, followed by a second path, file contents or the result.
+pub fn desktop_file(op: u64, arg: usize, request: &mut [u8]) -> Option<i64> {
+    let (path, data) = request.split_at_mut(256);
+    let path = disk_path(path)?;
+    if op == 0 {
+        let mut fs = FS.lock();
+        // Borrow the requested entry instead of cloning the whole directory
+        // for every visible line and every frame of a drag.
+        let VfsNode::Directory { children, .. } = fs.find_node_mut(&path)? else {
+            return None;
+        };
+        let Some(node) = children.get(arg) else {
+            return Some(0);
+        };
+        let name = node.name();
+        data[..name.len()].copy_from_slice(name.as_bytes());
+        data[name.len()] = 0;
+        return Some(if matches!(node, VfsNode::Directory { .. }) {
+            2
+        } else {
+            1
+        });
+    }
+    if path == "/disk" {
+        return None;
+    }
+    let ok = match op {
+        1 => {
+            let bytes = FS.lock().read_file(&path)?;
+            if bytes.len() > data.len() || !bytes.iter().all(|b| matches!(*b, 32..=126 | 10)) {
+                return None;
+            }
+            data[..bytes.len()].copy_from_slice(&bytes);
+            return Some(bytes.len() as i64);
+        }
+        2 => store(&path, Some(&[]), true),
+        3 => create_dir(&path),
+        4 => relocate(&path, &disk_path(&data[..256])?).is_some(),
+        5 => {
+            let bytes = FS.lock().read_file(&path)?;
+            store(&disk_path(&data[..256])?, Some(&bytes), true)
+        }
+        6 => remove_node(&path),
+        7 => store(&path, Some(data.get(..arg)?), false),
+        _ => false,
+    };
+    ok.then_some(0)
+}

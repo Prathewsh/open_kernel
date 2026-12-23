@@ -14,7 +14,7 @@ pub mod pic;
 pub mod scheduler;
 pub mod shell;
 pub mod vga_buffer;
-pub mod vga_font;
+mod font;
 pub mod rtc;
 pub mod vfs;
 mod disk;

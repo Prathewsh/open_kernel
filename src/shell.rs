@@ -18,15 +18,20 @@ pub fn desktop_active() -> bool {
 fn desktop_event(event: interrupts::KeyEvent) {
     use interrupts::KeyEvent;
     let mut cursor = CURSOR.lock();
-    cursor.hide();
     let code = match event {
-        KeyEvent::Pointer(dx, dy, click) => {
-            cursor.show(dx, dy);
-            if !click {
+        KeyEvent::Pointer(dx, dy, action) => {
+            if dx != 0 || dy != 0 {
+                cursor.hide();
+                cursor.show(dx, dy);
+            }
+            if action == interrupts::PointerAction::Move {
                 return;
             }
-            cursor.hide();
-            1 << 63 | (cursor.x as u64) << 32 | cursor.y as u64
+            (action as u64) << 62 | (cursor.x as u64) << 32 | cursor.y as u64
+        }
+        // Wheel events have no button action. Bits 48..55 carry signed ticks.
+        KeyEvent::Wheel(delta) => {
+            (delta as u8 as u64) << 48 | (cursor.x as u64) << 32 | cursor.y as u64
         }
         KeyEvent::Char(c) => c as u64,
         KeyEvent::Clock => 256,
@@ -42,13 +47,14 @@ fn desktop_event(event: interrupts::KeyEvent) {
     }
     match result {
         Ok(0) => {
-            cursor.show(0, 0);
+            crate::graphics::present(&mut cursor);
             DESKTOP.store(true, Ordering::Relaxed);
             if code == 0 {
                 serial_println!("[OK] desktop ready (ring 3)");
             }
         }
         status => {
+            cursor.hide();
             DESKTOP.store(false, Ordering::Relaxed);
             vga_buffer::clear_screen();
             if status != Ok(1) {

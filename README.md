@@ -1,105 +1,125 @@
 # Open Os
 
-Open Os is a **minimal operating system** for `x86_64` powered by `open_kernel`, a custom kernel built from scratch in Rust. It boots independently without Linux, Windows, or macOS underneath it.
+Open Os is a small x86-64 operating system built around a Rust kernel and a custom UEFI bootloader. It boots in QEMU with a graphical desktop, a command shell and a persistent disk. The desktop runs in user mode and uses system calls for drawing and file operations.
 
-A custom UEFI bootloader loads the kernel, which initializes hardware, sets up memory management, and starts a cooperative task scheduler. The graphical desktop runs in ring 3. The kernel handles PS/2 input, clipped framebuffer drawing and storage requests.
+![Open Os desktop with Start open, Files previewing a document and System behind it](desktop.png)
 
-![Open Os desktop in QEMU showing the System window and dock](desktop.png)
+## Quick start
 
-## Try the desktop
+Install Rust through rustup, then run these commands from the repository root.
 
-Run `./run.sh` and focus the QEMU window. At the UEFI menu, press **1** for Desktop or **2** for Terminal. Desktop starts automatically after three seconds.
+```sh
+rustup toolchain install nightly
+rustup component add rust-src --toolchain nightly
+rustup target add x86_64-unknown-uefi --toolchain nightly
+```
 
-| Action | Control |
+Install Clang, QEMU and OVMF. The launcher checks the firmware paths below.
+
+| Host | Install | Firmware |
+| --- | --- | --- |
+| macOS with Homebrew | `brew install qemu llvm` | `/opt/homebrew/share/qemu/edk2-x86_64-code.fd` |
+| Debian or Ubuntu | `sudo apt install clang qemu-system-x86 ovmf` | `/usr/share/OVMF/OVMF_CODE.fd` |
+
+Make sure `clang` and `qemu-system-x86_64` are on your PATH. If your firmware is elsewhere, update the path in [run.sh](run.sh).
+
+```sh
+./run.sh
+```
+
+The launcher builds the kernel and bootloader, prepares a virtual FAT boot drive in `build/mnt`, and starts QEMU. Focus the QEMU window and press **1** for Desktop or **2** for the full-screen shell. Desktop starts after three seconds if you leave the menu alone.
+
+**Keep `build/data.img` when cleaning build outputs.** The screenshots use sample files on a temporary disk. The launcher creates your disk on the first run and reuses it on later boots. Only files under `/disk` survive a restart.
+
+## Desktop
+
+The bootloader requests 1920×1080 and falls back to the firmware display mode. The desktop needs at least 600×480. The top bar shows the active app, wallpaper switch and clock. Click **Dark mode** or **Light mode** to change the wallpaper.
+
+| Action | How to do it |
 | --- | --- |
-| Open System, Files, Notes or Terminal | Click the dock or press Tab to cycle |
-| Preview a saved file | Open Files and click a name in `/disk` |
-| Edit `/disk/note` | Open Notes, type, use Backspace to delete, then press Enter or click Save |
-| Hide the current window | Click Close |
-| Open a terminal window | Click Terminal in the dock or press 4 from System or Files |
-| Switch to the full-screen shell | Press Esc or type in the host serial terminal |
-| Return to the desktop | Type `desktop` at the shell prompt |
+| Launch an app | Click **Start** or press the Windows key, then select System, Files, Notes or Terminal. Press Esc to dismiss Start. |
+| Switch windows | Click a visible part of a window, use its taskbar icon or press Tab to cycle through apps. |
+| Move a window | Drag its title bar. Each app remembers its position for the desktop session. |
+| Hide or restore | Click the active taskbar icon to hide the window. Click the icon again to bring it back. |
+| Scroll | Roll the wheel over a scrollable window or pane. Keyboard focus stays where it is. |
+| Restart or shut down | Save edits, open **Start**, choose **Restart** or **Shut down**, then confirm. |
 
-Save edits before switching to the full-screen shell. Notes accepts up to 476 bytes.
-The desktop needs at least 600 by 480 pixels. It shows one window at a time.
-System, Files, Notes and Terminal are views of a single user program. The kernel shell
-remains available for diagnostics.
+### Files and Notes
+
+**Files** opens at `/disk`. Try creating a document and reading it from Terminal.
+
+1. Click **Folder +**, type `docs` and press Enter. Select the folder and click **Open**.
+2. Click **File +**, type `hello.txt` and press Enter. Select the new file and press Enter to edit it.
+3. Type a message and click **Save**. In the editor, Enter inserts a line break and Esc discards the edit.
+4. Open **Terminal** and run `cat /disk/docs/hello.txt`. Try the same command after a restart to check persistence.
+
+Select an item to preview or rename it. **Up** or Backspace goes to the parent folder. The directory list, preview and text editor scroll independently under the pointer.
+
+Use **Cut** to move a file or folder, or **Copy** to duplicate a file. Open the destination and choose **Paste**. You can change the name before confirming. Paste refuses to overwrite an existing item. **Delete** asks for confirmation and only removes empty folders or individual files.
+
+**Notes** is a shortcut to `/disk/note`. Type a note and press Enter or click **Save**. Enter `run /bin/note` in Terminal to read it.
 
 ### Terminal
 
-![Open Os terminal running sysinfo and a user program](terminal.png)
+![Terminal on the dark wallpaper showing system information, bundled programs and a saved file](terminal.png)
 
-Type `help` to list commands. Try `sysinfo`, `ls /bin`, `cd /disk`, `pwd` and
-`run /bin/hello`. The window uses the Open Os shell and its existing commands.
-It supports up to 128 characters per command, 12 history entries and 96 rows
-of scrollback. Switching views preserves your session and unsaved Notes text.
+Open **Terminal** from Start or the taskbar, or press **4** from System. At 1920×1080 the window opens with 120 columns and 30 rows. Green toggles extra rows. Red and yellow hide the window and preserve the session.
 
-| Key or command | Action |
+| Control | Action |
 | --- | --- |
-| Enter | Run the command |
-| Up / Down | Recall commands |
-| Left / Right, Home / End | Move the cursor |
+| Enter | Run a command of up to 128 characters |
+| Up / Down | Recall the last 12 commands |
+| Left / Right, Home / End | Move the text cursor |
 | Backspace / Delete | Remove a character |
-| Page Up / Page Down | Scroll through output |
-| `clear` | Clear the window |
-| `exit` | Hide the window and stay on the desktop |
+| Mouse wheel | Scroll three output rows per tick |
+| Page Up / Page Down | Page through up to 96 rows of scrollback |
+| `clear` | Clear the window and scrollback |
+| `exit` | Hide Terminal and stay on the desktop |
 
-Example `sysinfo` output
+Try `help` for the command list, `sysinfo` for the system summary or `ls /bin` to see bundled programs. Use `run /bin/hello` to launch a user program and `run /bin/ticks` to read the timer.
 
-```text
-    ___   _  __   root@open-os
-   / _ \ | |/ /   OS:     Open Os
-  | | | || ' /    Kernel: open_kernel 0.1.0
-  | |_| || . \    Arch:   x86_64
-   \___/ |_|\_\   Uptime: 165 ticks
-                  Heap: 384 / 262144 B (261760 free)
-                  Shell: custom (vfs enabled)
-```
+### Full-screen shell
 
-## What it does today
+Save your work before leaving the desktop. With menus and dialogs closed, press **Esc** or type in the host serial terminal to switch to the full-screen shell. This ends the desktop session, including unsaved drafts and window positions. Type `desktop` to start a new session. The launcher records COM1 output in `serial.log`.
 
-- Boots into a `#![no_std]`, `#![no_main]` kernel via a custom UEFI bootloader.
-- Initializes core x86_64 architecture features: GDT, TSS, IDT, and PIC.
-- Sets up virtual memory paging and a 256 KiB kernel heap with live heap usage diagnostics (`meminfo`).
-- Uses a cooperative round-robin scheduler with dynamic task creation (`spawn`) and termination (`kill`).
-- Handles timer, serial, PS/2 keyboard and PS/2 mouse interrupts.
-- Features an in-memory RamFS Virtual File System (VFS) with support for files and directories (`ls`, `cat`, `touch`, `write`, `mkdir`, `rm`).
-- Hardware CPUID detection for CPU vendor strings and system capabilities (`cpuid`).
-- Hardware soft reset (`reboot`) and QEMU ACPI poweroff (`shutdown`).
-- Interactive shell featuring custom prompt (`prompt`), VGA themes (`color`), ASCII matrix rain (`matrix`), basic calculator (`calc`), and guessing game (`guess`).
-- Outputs to both the UEFI GOP framebuffer and a UART serial port simultaneously.
+<details>
+<summary>Full-screen shell in QEMU</summary>
 
-## User applications and persistent files
+![Open Os full-screen shell showing commands and their output](qemu_window.png)
 
-Open Terminal from the dock and try these commands.
+</details>
 
-```text
-ls /bin
-run /bin/hello
-run /bin/ticks
-write /disk/note hello from disk
-run /bin/note
-reboot
-```
+## How it works
 
-After the reboot, reopen Terminal and type `run /bin/note` again. It should still print
-`hello from disk`. Use `ls /disk`, `cat /disk/note`, and `rm /disk/note`
-to inspect or delete the file.
+The `no_std` kernel initializes the GDT, TSS, IDT, PIC, paging and a 256 KiB heap. Use `cpuid`, `meminfo`, `drivers` and `irqstat` to inspect the running system. Networking commands such as `ping`, `ifconfig` and `netstat` are simulations.
 
-The launcher creates `build/data.img` once and attaches it as the primary IDE
-slave. Keep that image when cleaning build outputs. Only `/disk` persists.
-It holds 32 files of up to 476 bytes each in a single directory. Names can
-contain up to 32 ASCII letters, digits, dots, underscores or hyphens.
-Writes use ATA PIO and flush the drive cache. The format has no journal or
-crash recovery. An absent or unrecognized volume leaves the RAM filesystem
-available without mounting `/disk`.
+[The desktop](apps/desktop.c) manages overlapping windows within one ring-3 program. The kernel draws into a back buffer and copies the changed region to the UEFI framebuffer when the desktop yields. Ordinary Terminal typing updates only the input row. The PS/2 driver negotiates wheel support and also accepts standard three-byte mouse packets.
+
+### Text and rendering
+
+The desktop uses [Ubuntu Light](assets/fonts/UFL.txt) for controls and [Hack](assets/fonts/Hack-Regular.txt) for fixed-width text, Terminal and the full-screen shell. The build rasterizes printable ASCII from `epaint_default_fonts` into antialiased masks. The kernel blends them into the display using integer arithmetic.
+
+Development builds use Rust optimization level 2 with debug information. The desktop tracks separate damage rectangles for updates such as a window, the taskbar and the clock. During a drag, fully covered windows skip drawing. The file editor submits visible lines in batches.
+
+### Storage limits
+
+The launcher attaches `build/data.img` as the primary IDE slave. The kernel writes through ATA PIO and flushes the drive cache. An absent or unrecognized volume leaves the RAM filesystem available without mounting `/disk`.
+
+| Resource | Limit |
+| --- | --- |
+| Persistent volume | 32 entries shared by files and folders |
+| File contents | 476 bytes per file |
+| Name | 1–32 ASCII letters, digits, dots, underscores or hyphens. The names `.` and `..` are reserved. |
+| Path relative to `/disk` | 255 bytes |
+
+The disk format has no journal or crash recovery. Use **Start → Shut down** before copying the disk image for backup.
 
 ### Process isolation
 
-`build.rs` assembles the programs in `apps/` and links each as a separate
+[`build.rs`](build.rs) compiles the C desktop and assembly programs in [`apps/`](apps/) and links each as a separate
 x86-64 ELF executable. The kernel bundles command-line programs in the RAM filesystem and loads the desktop ELF directly.
 The loader accepts only the bundled binaries with a single read-only,
-executable segment of at most 32 KiB. The desktop and command-line programs use separate 16 KiB
+executable segment of at most 32 KiB. The desktop and command-line programs use separate 24 KiB
 non-executable stacks with an unmapped guard page.
 
 The shell waits for one foreground program at a time. It switches to a
@@ -109,8 +129,7 @@ page table addresses. To test isolation, run `run /bin/fault`. Its attempt to
 read the kernel image should print `run: user page fault` and return to the
 shell. The exception coverage is limited and untrusted binaries are unsupported.
 
-The desktop in `apps/desktop.c` returns to the scheduler after each event.
-Its private stack retains the view and note buffer between events. The kernel
+The desktop returns to the scheduler after each event. Its private stack retains window positions, drafts and Terminal history between events. The kernel
 clears this memory when the desktop exits. The framebuffer stays supervisor-only.
 
 ### System calls
@@ -126,7 +145,7 @@ in RAX or -1 on error. This ABI is specific to open_kernel.
 | 3 | Read a file from /disk | RDI points to a filename, RSI holds its length, RDX points to a stack buffer, R10 holds its capacity |
 | 4 | Display size | Returns width in the high 32 bits and height in the low 32 bits |
 | 5 | Fill a rounded rectangle | RDI holds position, RSI dimensions, RDX RGB color and R10 radius |
-| 6 | Draw text | RDI points to text, RSI gives length, RDX position and R10 scale and RGB color |
+| 6 | Draw text | RDI points to text, RSI gives length, RDX position and R10 text style and RGB color |
 | 7 | Save a note | RDI points to text, RSI gives its length |
 | 8 | Read clock | Returns minutes since midnight |
 | 9 | Read heap usage | Returns bytes in use |
@@ -134,11 +153,15 @@ in RAX or -1 on error. This ABI is specific to open_kernel.
 | 11 | Submit a desktop command | RDI points to ASCII input, RSI holds its length |
 | 12 | Read terminal output | RDI holds the offset, RDX and R10 give the destination and capacity |
 | 13 | Read the shell prompt | RDX and R10 give the destination and capacity |
+| 14 | Restore desktop wallpaper | RDI selects light (0) or dark (1), RSI and RDX specify origin and size. Zero size fills the display. |
+| 15 | Manage files and folders in /disk | RDI selects the operation, RSI gives the index or length, RDX points to a 732-byte stack request and R10 holds its size. |
 
-The last three calls are desktop-only. The desktop yields before the kernel
+For call 6, the low 32 bits of R10 hold the color. The upper 32 bits hold the size and optional flags. Sizes 1–3 select fixed-width scales. Flag `0x100` selects proportional labels at size 1 or headings at size 2. Flag `0x200` centers the text on the supplied x coordinate.
+
+Calls 11 through 15 are desktop-only. The desktop yields before the kernel
 executes a submitted command, so a command can launch another ring-3 program.
 
-## Scheduling and input
+### Scheduling and input
 
 The PIT drives a 100 Hz tick. The scheduler runs ready tasks in round-robin order
 and halts the CPU when all tasks are waiting. Tasks share the kernel stack and
@@ -147,76 +170,35 @@ Interrupt handlers enqueue up to 256 events. The shell handles echo and line
 editing. When full, the queue drops new events and counts them in `irqstat`.
 
 Try `spawn demo`, then run `ps` a few seconds apart. The worker wakes once
-per second and its run count increases. Use `kill 2` to remove the first worker.
+per second and its run count increases. Use `kill` with the PID shown by `ps` to remove the worker.
 PID 1 is the protected shell. The eight slots support seven workers, and
 replacement workers receive fresh PIDs.
 
-## Building and running
+## Integration tests
 
-### Prerequisites
+The Python 3 tests run QEMU without a display and use temporary disk images. Build both debug binaries first. On Linux, set `OVMF_PATH` to your firmware file, for example `export OVMF_PATH=/usr/share/OVMF/OVMF_CODE.fd`. The tests default to the Homebrew path on macOS.
 
-```bash
-rustup toolchain install nightly
-rustup component add rust-src --toolchain nightly
-rustup target add x86_64-unknown-uefi
+```sh
+cargo build
+(cd bootloader && cargo build --target x86_64-unknown-uefi)
+python3 tests/desktop_smoke.py
+WORKSPACE_TEST=1 python3 tests/desktop_smoke.py
+python3 tests/scheduler_smoke.py
 ```
 
-Install Clang for the user programs and QEMU with OVMF firmware. Ensure `clang` is on your PATH.
+| Test | Coverage |
+| --- | --- |
+| Desktop | Both boot modes, 1920×1080 output, wallpaper switching, dragging, mouse-wheel scrolling in Files and Terminal, command history, program launches and Notes drafts |
+| Desktop with `WORKSPACE_TEST=1` | Start menu, file and folder operations, restart, reading saved data after reboot and shutdown |
+| Scheduler | User programs, fault recovery, disk persistence, task scheduling, reboot and poweroff |
 
-- **macOS:** `brew install qemu llvm`
-- **Linux:** `sudo apt install clang qemu-system-x86 ovmf`
+## Future work
 
-### Build and Run
-
-The simplest way to build the kernel, bootloader, and run the OS in QEMU is to use the provided `run.sh` script:
-
-```bash
-./run.sh
-```
-
-This script will automatically:
-- Build the kernel and custom UEFI bootloader
-- Create a virtual FAT directory under `build/mnt`
-- Copy the compiled files into the virtual EFI system partition
-- Start the OS in QEMU with an interactive COM1 terminal
-- Mirror COM1 output into `serial.log`
-
-Use the QEMU window for desktop input. Commands typed in the host terminal switch to the kernel shell.
-
-### Integration tests
-
-After building both debug binaries, run `python3 tests/desktop_smoke.py` to
-check both boot modes, mouse selection, terminal history, launching programs
-and retaining a Notes draft. The test compares QEMU screenshots to verify
-scrollback, clearing the terminal and keeping output within the window. Run `python3 tests/scheduler_smoke.py` for kernel regressions.
-The test uses a temporary volume across two QEMU sessions. It checks user
-applications, fault recovery, persistent writes and deletion, scheduling,
-reboot, and power off. Set `OVMF_PATH` to the firmware path if it differs
-from the Homebrew default.
-
-## Wishlist
-
-### Completed
-
-- [x] UEFI boot menu with desktop and full-screen shell options.
-- [x] Cooperative round-robin scheduling, timer wakeups and CPU idle.
-- [x] Ring-3 execution with supervisor-only kernel mappings and separate desktop and foreground program stacks.
-- [x] System calls and a single-segment ELF loader for bundled programs.
-- [x] RAM filesystem and a persistent flat `/disk` volume using ATA PIO.
-- [x] Basic storage and display driver model with a `drivers` command.
-- [x] PS/2 keyboard and mouse input, Shift and terminal navigation keys.
-- [x] Graphical desktop with System, Files, Notes and Terminal views.
-- [x] Windowed shell with line editing, history and scrollback.
-- [x] Simulated network commands (`ifconfig`, `ping` and `netstat`).
-- [x] QEMU reboot, shutdown and integration tests.
-
-### Future work
-
-- Preemptive scheduling with saved CPU state and a separate kernel stack for each task.
+- Preemptive scheduling with a separate kernel stack for each task.
 - Concurrent user processes with independent address spaces and wait support.
 - Multi-segment ELF loading and writable application data.
-- Larger persistent files and nested directories.
-- Multiple independent desktop windows.
+- Larger files and a higher entry limit on the persistent volume.
+- Resizable windows and multiple instances of each app.
 - Full keyboard modifier tracking and line editing in the full-screen shell.
-- A network device driver, real packet transmission and sockets.
+- A network device driver, packet transmission and sockets.
 - Multicore startup and scheduler scaling.

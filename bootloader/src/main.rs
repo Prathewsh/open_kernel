@@ -146,6 +146,18 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
     let mut gop = boot_services
         .open_protocol_exclusive::<GraphicsOutput>(gop_handle)
         .expect("Failed to open Graphics Output Protocol");
+    let full_hd = gop.modes().find(|mode| {
+        mode.info().resolution() == (1920, 1080)
+            && matches!(
+                mode.info().pixel_format(),
+                PixelFormat::Rgb | PixelFormat::Bgr
+            )
+    });
+    if let Some(mode) = full_hd {
+        if gop.set_mode(&mode).is_err() {
+            println!("Using firmware display resolution");
+        }
+    }
     let mode_info = gop.current_mode_info();
     let (width, height) = mode_info.resolution();
     let pixel_format = match mode_info.pixel_format() {
@@ -156,6 +168,13 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
     let framebuffer_info = {
         let mut framebuffer = gop.frame_buffer();
         FrameBufferInfo {
+            back_buffer: boot_services
+                .allocate_pages(
+                    AllocateType::AnyPages,
+                    MemoryType::LOADER_DATA,
+                    (mode_info.stride() * height * 4 + 4095) / 4096,
+                )
+                .expect("desktop back buffer"),
             address: framebuffer.as_mut_ptr() as u64,
             byte_len: framebuffer.size(),
             width,

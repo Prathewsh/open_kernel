@@ -14,6 +14,7 @@ pub struct BootInfo {
 #[repr(C)]
 pub struct FrameBufferInfo {
     pub address: u64,
+    pub back_buffer: u64,
     pub byte_len: usize,
     pub width: usize,
     pub height: usize,
@@ -25,6 +26,7 @@ impl FrameBufferInfo {
     pub const fn empty() -> Self {
         Self {
             address: 0,
+            back_buffer: 0,
             byte_len: 0,
             width: 0,
             height: 0,

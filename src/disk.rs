@@ -1,5 +1,6 @@
-//! Flat volume on the primary IDE slave. Sector zero identifies our format.
-//! Each of the next 32 sectors contains one complete file, including its name.
+//! Volume on the primary IDE slave. Sector zero identifies our format.
+//! Each of the next 32 sectors contains a file or directory. Byte 33 holds the parent
+//! sector (zero for legacy root files). A size of 0xffff denotes a directory.
 use alloc::string::String;
 use x86_64::instructions::port::Port;
 
@@ -80,8 +81,10 @@ pub(crate) fn valid(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
+const DIRECTORY: u16 = u16::MAX;
+
 pub struct Volume {
-    names: [Option<String>; COUNT],
+    paths: [Option<String>; COUNT],
 }
 
 impl Volume {
@@ -92,57 +95,134 @@ impl Volume {
             return Err(());
         }
         let mut volume = Self {
-            names: core::array::from_fn(|_| None),
+            paths: core::array::from_fn(|_| None),
         };
         fs.mkdir("disk");
-        for i in 0..COUNT {
-            transfer(i as u8 + 1, &mut sector, false)?;
-            if sector[0] == 0 {
-                continue;
+        let mut entries = alloc::vec![[0u8;512]; COUNT];
+        for (i, entry) in entries.iter_mut().enumerate() {
+            transfer(i as u8 + 1, entry, false)?;
+        }
+        // A child can occupy a lower numbered slot than its parent.
+        loop {
+            let mut progress = false;
+            for (i, entry) in entries.iter_mut().enumerate() {
+                let n = entry[0] as usize;
+                if n == 0 {
+                    continue;
+                }
+                if n > 32 || entry[33] as usize > COUNT {
+                    return Err(());
+                }
+                let name = core::str::from_utf8(&entry[1..1 + n]).map_err(|_| ())?;
+                if !valid(name) {
+                    return Err(());
+                }
+                let path = if entry[33] == 0 {
+                    String::from(name)
+                } else {
+                    let Some(parent) = &volume.paths[entry[33] as usize - 1] else {
+                        continue;
+                    };
+                    alloc::format!("{parent}/{name}")
+                };
+                if path.len() > 255 || volume.find(&path).is_some() {
+                    return Err(());
+                }
+                let size = u16::from_le_bytes([entry[34], entry[35]]);
+                let full = alloc::format!("disk/{path}");
+                let ok = if size == DIRECTORY {
+                    fs.mkdir(&full)
+                } else {
+                    size as usize <= 512 - HEADER
+                        && fs.write_file(&full, &entry[HEADER..HEADER + size as usize])
+                };
+                if !ok {
+                    return Err(());
+                }
+                volume.paths[i] = Some(path);
+                entry[0] = 0;
+                progress = true;
             }
-            let name = core::str::from_utf8(&sector[1..1 + sector[0] as usize]).map_err(|_| ())?;
-            let size = u16::from_le_bytes([sector[34], sector[35]]) as usize;
-            if !valid(name) || size > 512 - HEADER || volume.find(name).is_some() {
-                return Err(());
+            if !progress {
+                break;
             }
-            fs.write_file(
-                &alloc::format!("disk/{}", name),
-                &sector[HEADER..HEADER + size],
-            );
-            volume.names[i] = Some(name.into());
+        }
+        if entries.iter().any(|e| e[0] != 0) {
+            return Err(());
         }
         Ok(volume)
     }
 
-    fn find(&self, name: &str) -> Option<usize> {
-        self.names.iter().position(|n| n.as_deref() == Some(name))
+    fn find(&self, path: &str) -> Option<usize> {
+        self.paths.iter().position(|n| n.as_deref() == Some(path))
     }
 
-    pub fn update(&mut self, name: &str, content: Option<&[u8]>) -> bool {
-        if !valid(name) {
-            return false;
+    fn set_name(&self, sector: &mut Sector, path: &str) -> Option<()> {
+        let (parent, name) = match path.rsplit_once('/') {
+            Some((dir, name)) => (self.find(dir)? + 1, name),
+            None => (0, path),
+        };
+        if path.len() > 255 || !valid(name) {
+            return None;
+        }
+        sector[..33].fill(0);
+        sector[0] = name.len() as u8;
+        sector[1..1 + name.len()].copy_from_slice(name.as_bytes());
+        sector[33] = parent as u8;
+        Some(())
+    }
+
+    pub fn store(&mut self, path: &str, file: Option<&[u8]>) -> Option<()> {
+        let i = self
+            .find(path)
+            .or_else(|| self.paths.iter().position(Option::is_none))?;
+        let mut sector = [0; 512];
+        self.set_name(&mut sector, path)?;
+        let size = if let Some(bytes) = file {
+            if bytes.len() > 512 - HEADER {
+                return None;
+            }
+            sector[HEADER..HEADER + bytes.len()].copy_from_slice(bytes);
+            bytes.len() as u16
+        } else {
+            DIRECTORY
+        };
+        sector[34..36].copy_from_slice(&size.to_le_bytes());
+        transfer(i as u8 + 1, &mut sector, true).ok()?;
+        self.paths[i] = Some(path.into());
+        Some(())
+    }
+
+    pub fn remove(&mut self, path: &str) -> Option<()> {
+        let i = self.find(path)?;
+        transfer(i as u8 + 1, &mut [0; 512], true).ok()?;
+        self.paths[i] = None;
+        Some(())
+    }
+
+    pub fn rename(&mut self, from: &str, to: &str) -> Option<()> {
+        let i = self.find(from)?;
+        let prefix = alloc::format!("{from}/");
+        if self.find(to).is_some()
+            || to.starts_with(&prefix)
+            || self
+                .paths
+                .iter()
+                .flatten()
+                .any(|p| p.starts_with(&prefix) && p.len() - from.len() + to.len() > 255)
+        {
+            return None;
         }
         let mut sector = [0; 512];
-        let slot = if let Some(bytes) = content {
-            if bytes.len() > 512 - HEADER {
-                return false;
+        transfer(i as u8 + 1, &mut sector, false).ok()?;
+        self.set_name(&mut sector, to)?;
+        transfer(i as u8 + 1, &mut sector, true).ok()?;
+        // Children still point to the same parent sector.
+        for path in self.paths.iter_mut().flatten() {
+            if path == from || path.starts_with(&prefix) {
+                path.replace_range(..from.len(), to);
             }
-            sector[0] = name.len() as u8;
-            sector[1..1 + name.len()].copy_from_slice(name.as_bytes());
-            sector[34..36].copy_from_slice(&(bytes.len() as u16).to_le_bytes());
-            sector[HEADER..HEADER + bytes.len()].copy_from_slice(bytes);
-            self.find(name)
-                .or_else(|| self.names.iter().position(Option::is_none))
-        } else {
-            self.find(name)
-        };
-        let Some(i) = slot else {
-            return false;
-        };
-        if transfer(i as u8 + 1, &mut sector, true).is_err() {
-            return false;
         }
-        self.names[i] = content.map(|_| name.into());
-        true
+        Some(())
     }
 }

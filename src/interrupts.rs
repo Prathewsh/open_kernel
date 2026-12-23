@@ -131,9 +131,24 @@ extern "x86-interrupt" fn mouse_handler(_: InterruptStackFrame) {
     unsafe { PICS.lock().notify_end_of_interrupt(44) }
 }
 
-pub fn pointer(x: i32, y: i32, click: bool) {
+// The desktop receives the action in the two high bits of the event.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PointerAction {
+    Move = 0,
+    Press = 1,
+    Drag = 2,
+    Release = 3,
+}
+
+pub fn pointer(x: i32, y: i32, action: PointerAction) {
     if crate::shell::desktop_active() {
-        EVENTS.lock().push(KeyEvent::Pointer(x, y, click));
+        EVENTS.lock().push(KeyEvent::Pointer(x, y, action));
+    }
+}
+
+pub fn wheel(delta: i8) {
+    if crate::shell::desktop_active() {
+        EVENTS.lock().push(KeyEvent::Wheel(delta));
     }
 }
 
@@ -171,9 +186,10 @@ pub fn desktop_event() -> Option<KeyEvent> {
 #[derive(Clone, Copy)]
 pub enum KeyEvent {
     Navigation(u8),
+    Wheel(i8),
     Clock,
     Escape,
-    Pointer(i32, i32, bool),
+    Pointer(i32, i32, PointerAction),
     Char(char),
     Backspace,
     Enter,
@@ -181,7 +197,11 @@ pub enum KeyEvent {
 
 fn handle_key_event(event: KeyEvent) {
     match event {
-        KeyEvent::Navigation(_) | KeyEvent::Clock | KeyEvent::Escape | KeyEvent::Pointer(..) => {}
+        KeyEvent::Wheel(_)
+        | KeyEvent::Navigation(_)
+        | KeyEvent::Clock
+        | KeyEvent::Escape
+        | KeyEvent::Pointer(..) => {}
         KeyEvent::Char(ch) => {
             input::push_char(ch);
             serial_print!("{}", ch);
@@ -213,6 +233,27 @@ struct Events {
 
 impl Events {
     fn push(&mut self, event: KeyEvent) {
+        // Coalesce motion without crossing buttons, direction changes or keys.
+        let last = (self.head + self.len + CAPACITY - 1) % CAPACITY;
+        match (&mut self.slots[last], event) {
+            (Some(KeyEvent::Pointer(x, y, prev)), KeyEvent::Pointer(dx, dy, action))
+                if *prev == action
+                    && matches!(action, PointerAction::Move | PointerAction::Drag)
+                    && x.signum() * dx.signum() >= 0
+                    && y.signum() * dy.signum() >= 0 =>
+            {
+                *x = x.saturating_add(dx);
+                *y = y.saturating_add(dy);
+                return;
+            }
+            (Some(KeyEvent::Wheel(prev)), KeyEvent::Wheel(delta))
+                if prev.signum() == delta.signum() =>
+            {
+                *prev = prev.saturating_add(delta);
+                return;
+            }
+            _ => {}
+        }
         if self.len == CAPACITY {
             self.dropped = self.dropped.saturating_add(1);
             return;
@@ -294,7 +335,9 @@ fn scancode_to_event(scancode: u8) -> Option<KeyEvent> {
         return None;
     }
     let event = match scancode {
-        0x47..=0x53 if crate::shell::desktop_active() => KeyEvent::Navigation(scancode),
+        0x47..=0x53 | 0x5b | 0x5c if crate::shell::desktop_active() => {
+            KeyEvent::Navigation(scancode)
+        }
         0x01 => KeyEvent::Escape,
         0x0d => KeyEvent::Char('='),
         0x27 => KeyEvent::Char(';'),

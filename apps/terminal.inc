@@ -25,7 +25,7 @@ static void append(const char *s, int n) {
             next_row();
             continue;
         }
-        if (T->column == COLS)
+        if (T->column == T->cols)
             next_row();
         char *row = T->rows[(T->first + T->count - 1) % ROWS];
         row[T->column++] = (c >= 32 && c < 127) ? c : ' ';
@@ -54,12 +54,16 @@ static void receive_output(void) {
 static int output_rows(void) {
     return T->count - (T->count && !T->column);
 }
+static int scroll_terminal(int rows) {
+    int max = output_rows() > T->visible ? output_rows() - T->visible : 0;
+    int old = T->scroll, offset = old + rows;
+    T->scroll = offset < 0 ? 0 : offset > max ? max : offset;
+    return old != T->scroll;
+}
 static int edit(int key) {
     int size = length(T->line), pos = T->cursor;
     if (key == 512 + 0x49 || key == 512 + 0x51) {
-        int max = output_rows() > VISIBLE ? output_rows() - VISIBLE : 0;
-        int offset = T->scroll + (key == 512 + 0x49 ? VISIBLE - 1 : 1 - VISIBLE);
-        T->scroll = offset < 0 ? 0 : offset > max ? max : offset;
+        scroll_terminal(key == 512 + 0x49 ? T->visible - 1 : 1 - T->visible);
         return 0;
     }
     T->scroll = 0;
@@ -107,30 +111,72 @@ static int edit(int key) {
     }
     return 0;
 }
-static void draw_terminal(int x, int y) {
+#define BODY 0x222834
+#define FG 0xe8e9ed
+typedef struct { int x, y, w, h; } Frame;
+static Frame terminal_frame(int w, int h) {
+    T->cols = w >= 1024 ? 120 : (w - 64) / 8;
+    int rows = (h - 194) / 16;
+    if (!T->zoom && rows > 30)
+        rows = 30;
+    T->visible = rows - 1;
+    int tw = T->cols * 8 + 36, th = 48 + rows * 16;
+    return (Frame){(w - tw) / 2, (h - th) / 2 - 30, tw, th};
+}
+static void traffic_light(int x, int y, Color color, Color shine) {
+    box(x, y, 14, 14, color, 7);
+    box(x + 3, y + 1, 8, 2, shine, 1);
+}
+enum { FULL_WINDOW, INPUT_ROW, CONTENT };
+static void draw_terminal(Frame f, int update) {
     if (!T->prompt[0]) {
         update_prompt();
-        const char *welcome = "Open Os   /   Type help for commands.\n";
+        const char *welcome = "Open Os shell   Type help for commands.\n";
         append(welcome, length(welcome));
     }
-    box(x, y, 560, 320, 0x18192c, 18);
-    box(x, y, 560, 42, 0x30324e, 16);
-    box(x, y + 22, 560, 20, 0x30324e, 0);
-    box(x + 17, y + 14, 14, 14, 0xfb696d, 7);
-    label(x + 43, y + 13, "Close", 0xc5cade, 1);
-    label(x + 248, y + 13, "Terminal", WHITE, 1);
-    label(x + 428, y + 13, T->scroll ? "Scrollback" : "PgUp / PgDn", 0xbdbfda, 1);
+    int x = f.x, y = f.y, right = x + f.w;
     int end = output_rows() - T->scroll;
-    int start = end > VISIBLE ? end - VISIBLE : 0;
-    for (int i = start; i < end; i++)
-        label(x + 24, y + 51 + (i - start) * 17, T->rows[(T->first + i) % ROWS], 0xe5e6fa, 1);
-    box(x + 16, y + 264, 528, 39, 0x25283e, 7);
+    int start = end > T->visible ? end - T->visible : 0;
+    int input_y = y + 40 + (end - start) * 16;
+    if (update == FULL_WINDOW) {
+        box(x + 2, y + 5, f.w, f.h, 0x12151c, 14);
+        box(x, y, f.w, f.h, 0x505156, 13);
+        box(x + 1, y + 1, f.w - 2, f.h - 2, BODY, 12);
+        box(x + 1, y + 1, f.w - 2, 31, 0x202020, 12);
+        box(x + 1, y + 16, f.w - 2, 16, 0x202020, 0);
+        box(x + 1, y + 32, f.w - 2, 1, 0x393c42, 0);
+        traffic_light(x + 12, y + 9, 0xff5f57, 0xffaaa4);
+        traffic_light(x + 35, y + 9, 0xffbd2e, 0xffe099);
+        traffic_light(x + 58, y + 9, 0x28c840, 0x80ed91);
+        box(x + 86, y + 10, 7, 4, 0x91dcff, 1);
+        box(x + 86, y + 12, 15, 10, 0x58bce8, 2);
+        box(x + 86, y + 12, 15, 2, 0xb3eaff, 1);
+        mono(x + 109, y + 9, "Open Os  -  Shell  -", 0xbababa, 1);
+        number(x + 277, y + 9, T->cols, 0xbababa, 1);
+        mono(x + 301, y + 9, "x", 0xbababa, 1);
+        number(x + 309, y + 9, T->visible + 1, 0xbababa, 1);
+    } else if (update == CONTENT) {
+        box(x + 10, y + 40, T->cols * 8, 16 * (T->visible + 1), BODY, 0);
+    }
+    if (update != INPUT_ROW) {
+        int track = f.h - 48, total = output_rows();
+        int thumb = total > T->visible ? track * T->visible / total : track;
+        int offset = total > T->visible ? (track - thumb) * start / (total - T->visible) : 0;
+        box(right - 16, y + 34, 14, f.h - 44, 0x1d1f23, 3);
+        box(right - 14, y + 36 + offset, 10, thumb, 0x43464b, 5);
+        for (int i = start; i < end; i++)
+            mono(x + 10, y + 40 + (i - start) * 16, T->rows[(T->first + i) % ROWS], FG, 1);
+    }
+    box(x + 10, input_y, T->cols * 8, 16, BODY, 0);
     int prefix = length(T->prompt);
-    label(x + 24, y + 275, T->prompt, 0x76e6bf, 1);
-    int width = COLS - prefix;
+    mono(x + 10, input_y, T->prompt, FG, 1);
+    int width = T->cols - prefix;
     int skip = T->cursor >= width ? T->cursor - width + 1 : 0;
     int n = length(T->line) - skip;
-    call(6, (U)(T->line + skip), n > width ? width : n, pair(x + 24 + 8 * prefix, y + 275),
-         pair(1, WHITE));
-    box(x + 24 + 8 * (prefix + T->cursor - skip), y + 275, 2, 16, 0x90ffdc, 0);
+    call(6, (U)(T->line + skip), n > width ? width : n, pair(x + 10 + 8 * prefix, input_y),
+         pair(1, FG));
+    int caret = x + 10 + 8 * (prefix + T->cursor - skip);
+    box(caret, input_y, 8, 16, 0xb4b6bc, 0);
+    if (T->line[T->cursor])
+        call(6, (U)(T->line + T->cursor), 1, pair(caret, input_y), pair(1, BODY));
 }

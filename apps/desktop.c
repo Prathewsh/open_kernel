@@ -4,11 +4,25 @@ typedef unsigned long U;
 typedef unsigned int Color;
 #include "terminal.h"
 typedef struct {
-    int page, length, status, file, first;
-    char note[477], name[34], preview[477];
+    int page, length, status, clock_minute;
+    int menu, power, order[4], count;
+    struct {
+        struct {
+            char path[256], data[476];
+        } request;
+        char dir[256], source[256], clipboard[256], input[33], selected[33], clip_name[33],
+            text[477];
+        int kind, first, mode, clip, pasting, error, preview_row, editor_back, editor_max;
+    } files;
+    char note[477];
     Terminal terminal;
+    int dark;
+    struct {
+        int x, y, placed;
+    } position[4];
+    int dragging, grab_x, grab_y;
 } State;
-_Static_assert(sizeof(State) < 12288, "reserve 4 KiB of call stack");
+_Static_assert(sizeof(State) < 20480, "reserve 4 KiB of call stack");
 #define S ((State *)0x200000009000UL)
 #define INK 0x222442
 #define WHITE 0xffffff
@@ -32,8 +46,15 @@ static int length(const char *s) {
         ++n;
     return n;
 }
-static void label(int x, int y, const char *s, Color color, int scale) {
+static void mono(int x, int y, const char *s, Color color, int scale) {
     call(6, (U)s, length(s), pair(x, y), pair(scale, color));
+}
+// Text style flags above the size select proportional and centered text.
+static void label(int x, int y, const char *s, Color color, int scale) {
+    call(6, (U)s, length(s), pair(x, y), pair(0x100 | scale, color));
+}
+static void centered(int x, int y, const char *s, Color color) {
+    call(6, (U)s, length(s), pair(x, y), pair(0x301, color));
 }
 static void number(int x, int y, U value, Color color, int scale) {
     char buf[24];
@@ -43,39 +64,7 @@ static void number(int x, int y, U value, Color color, int scale) {
         buf[--n] = '0' + value % 10;
         value /= 10;
     } while (value);
-    label(x, y, buf + n, color, scale);
-}
-static Color mix(Color a, Color b, int k, int n) {
-    Color result = 0;
-    for (int i = 0; i < 24; i += 8)
-        result |= ((((a >> i) & 255) * (n - k) + ((b >> i) & 255) * k) / n) << i;
-    return result;
-}
-static void landscape(int w, int h) {
-    for (int i = 0; i < h; i++) {
-        Color c = i < h / 2 ? mix(0x454295, 0xec8297, i, h / 2)
-                            : mix(0xec8297, 0xffc884, i - h / 2, h / 2);
-        box(0, i, w, 1, c, 0);
-    }
-    for (unsigned i = 1; i < 95; i++) {
-        unsigned k = i * 2654435761U;
-        box(k % w, 36 + (k >> 13) % (h / 3), 1 + i % 2, 1 + i % 2, 0xffd8cf, 0);
-    }
-    int r = h / 11;
-    box(w * 84 / 100 - r, h * 42 / 100 - r, 2 * r, 2 * r, 0xffdfab, r);
-    // Piecewise ridgelines with a receding warm-to-cool palette.
-    const unsigned char peaks[] = {47, 41, 52, 46, 57, 48, 46, 41, 53, 49, 54, 48, 55,
-                                   56, 60, 52, 62, 69, 61, 53, 55, 62, 66, 59, 54, 51,
-                                   63, 68, 72, 69, 73, 78, 66, 68, 75, 72, 66, 69, 62,
-                                   76, 79, 85, 81, 87, 82, 89, 83, 80, 76, 81, 75, 70};
-    const Color colors[] = {0xad5792, 0x764b92, 0x443a78, 0x242754};
-    for (int layer = 0; layer < 4; layer++) {
-        for (int x = 0; x < w; x += 2) {
-            int i = x * 12 / w + layer * 13, t = x * 12 % w;
-            int y = (peaks[i] * (w - t) + peaks[i + 1] * t) * h / (w * 100);
-            box(x, y, 2, h - y, colors[layer], 0);
-        }
-    }
+    mono(x, y, buf + n, color, scale);
 }
 static void icon(int x, int y, int id) {
     const Color colors[] = {0x8066ee, 0x409bea, 0xf3af45, 0x353958};
@@ -94,30 +83,11 @@ static void icon(int x, int y, int id) {
     } else
         label(x + 13, y + 12, ">_", WHITE, 1);
 }
-static void dock(int w, int h) {
-    int left = w / 2 - 150;
-    box(left, h - 90, 300, 78, 0x171936, 21);
-    for (int i = 0; i < 4; i++) {
-        int x = left + 21 + i * 72;
-        icon(x, h - 82, i);
-        const char *name = i == 0 ? "System" : i == 1 ? "Files" : i == 2 ? "Notes" : "Terminal";
-        label(x + 21 - length(name) * 4, h - 37, name, WHITE, 1);
-        if (i == S->page)
-            box(x + 14, h - 19, 14, 3, 0xbfb0ff, 1);
-    }
-}
 static int readfile(const char *name, char *out) {
     long n = call(3, (U)name, length(name), (U)out, 476);
     if (n < 0)
         n = 0;
     out[n] = 0;
-    return n;
-}
-static int filename(int i) {
-    long n = call(10, i, 0, (U)S->name, 34);
-    if (n < 0)
-        n = 0;
-    S->name[n] = 0;
     return n;
 }
 static void lines(int x, int y, const char *text, int cols, int rows) {
@@ -128,19 +98,20 @@ static void lines(int x, int y, const char *text, int cols, int rows) {
             break;
     }
 }
+static int clamp(int value, int low, int high) {
+    return value < low ? low : value > high ? high : value;
+}
 #include "terminal.inc"
+#include "files.inc"
+#include "taskbar.inc"
 static void window(int x, int y, int w, int h) {
     box(x + 4, y + 9, 560, 320, 0x3c305f, 18);
-    if (S->page == 3) {
-        draw_terminal(x, y);
-        return;
-    }
     box(x, y, 560, 320, PAPER, 18);
     box(x, y, 560, 46, 0xe6e7f4, 16);
     box(x, y + 24, 560, 22, 0xe6e7f4, 0);
     box(x + 17, y + 16, 14, 14, 0xfb696d, 7);
     label(x + 43, y + 15, "Close", MUTED, 1);
-    label(x + 236, y + 15, S->page == 0 ? "System" : S->page == 1 ? "Files" : "Notes", INK, 1);
+    centered(x + 280, y + 15, app_name(S->page), INK);
     if (S->page == 0) {
         icon(x + 28, y + 74, 0);
         label(x + 90, y + 68, "Open Os", INK, 2);
@@ -156,22 +127,7 @@ static void window(int x, int y, int w, int h) {
         number(x + 244, y + 220, call(9, 0, 0, 0, 0) / 1024, INK, 1);
         label(x + 30, y + 276, "1 System     2 Files     3 Notes     4 Terminal", MUTED, 1);
     } else if (S->page == 1) {
-        label(x + 24, y + 62, "/disk", INK, 2);
-        label(x + 320, y + 72, "Preview", MUTED, 1);
-        box(x + 300, y + 100, 236, 196, 0xeeedfc, 10);
-        int any = 0;
-        for (int i = 0; i < 7 && filename(S->first + i); i++) {
-            any = 1;
-            if (S->first + i == S->file) {
-                box(x + 16, y + 100 + i * 27, 274, 26, 0xdedbff, 6);
-                readfile(S->name, S->preview);
-                lines(x + 314, y + 114, S->preview, 26, 9);
-            }
-            label(x + 24, y + 105 + i * 27, S->name, INK, 1);
-        }
-        if (!any)
-            label(x + 24, y + 119, "Save a note to get started.", MUTED, 1);
-        label(x + 140, y + 72, "< Prev   Next >", ACCENT, 1);
+        draw_files(x, y);
     } else {
         label(x + 24, y + 62, "/disk/note", INK, 1);
         box(x + 406, y + 54, 130, 32, ACCENT, 8);
@@ -188,47 +144,214 @@ static void window(int x, int y, int w, int h) {
               MUTED, 1);
     }
 }
-static void draw_clock(int w) {
+static void draw_clock(int w, int force) {
+    int t = call(8, 0, 0, 0, 0);
+    if (!force && S->clock_minute == t)
+        return;
+    S->clock_minute = t;
     box(w - 64, 9, 40, 16, 0x1c1b39, 0);
-    U t = call(8, 0, 0, 0, 0);
     char clock[6] = {'0' + t / 600, '0' + t / 60 % 10, ':', '0' + t % 60 / 10, '0' + t % 10, 0};
-    label(w - 64, 9, clock, WHITE, 1);
+    mono(w - 64, 9, clock, WHITE, 1);
+}
+
+static Frame frame_for(int page, int w, int h) {
+    Frame f =
+        page == 3 ? terminal_frame(w, h) : (Frame){(w - 560) / 2, (h - 320) / 2 - 26, 560, 320};
+    if (page == 0) {
+        f.x -= 96;
+        f.y -= 60;
+    }
+    if (page == 2) {
+        f.x += 52;
+        f.y += 50;
+    }
+    if (page >= 0 && S->position[page].placed) {
+        f.x = S->position[page].x;
+        f.y = S->position[page].y;
+    }
+    f.x = clamp(f.x, 0, w - f.w - 4);
+    f.y = clamp(f.y, 34, h - 99 - f.h);
+    return f;
+}
+static void restore(int x, int y, int w, int h) {
+    if (w > 0 && h > 0)
+        call(14, S->dark, pair(x, y), pair(w, h), 0);
+}
+// Skip the area covered by the new window, leaving room for rounded corners.
+static void uncover(Frame old, Frame next) {
+    int right = old.x + old.w + 4, bottom = old.y + old.h + 9;
+    int left = clamp(next.x + 18, old.x, right);
+    int end = clamp(next.x + next.w - 18, old.x, right);
+    int top = clamp(next.y, old.y, bottom);
+    int last = clamp(next.y + next.h, old.y, bottom);
+    restore(old.x, old.y, old.w + 4, top - old.y);
+    restore(old.x, last, old.w + 4, bottom - last);
+    restore(old.x, top, left - old.x, last - top);
+    restore(end, top, right - end, last - top);
 }
 
 __attribute__((noreturn, section(".text.entry"))) void _start(U event) {
     U size = call(4, 0, 0, 0, 0);
-    int w = size >> 32, h = (unsigned)size, x = (w - 560) / 2, y = (h - 320) / 2 - 26;
-    int click = event >> 63, mx = (event >> 32) & 0x7fffffff, my = (unsigned)event;
-    int key = click ? 0 : event;
+    int w = size >> 32, h = (unsigned)size;
+    enum { PRESS = 1, DRAG, RELEASE };
+    int action = event >> 62, click = action == PRESS;
+    int wheel = (signed char)(event >> 48);
+    int mx = (event >> 32) & 0xffff, my = (unsigned)event;
+    int key = action || wheel ? 0 : event;
     int page = S->page;
-    if (w < 600 || h < 480 || key == 27)
+    if (w < 600 || h < 480)
         goto exit;
     if (event == 256) {
-        draw_clock(w);
+        draw_clock(w, 0);
         goto yield;
     }
+    Frame old = frame_for(page, w, h);
+    int x = old.x, y = old.y;
+    int moving = action == DRAG || action == RELEASE;
+    int theme = click && my < 34 && mx >= w - 190 && mx < w - 86;
+    int resize = 0, dismiss = 0, grab = 0;
+    int scroll_layer = -1;
+    if (wheel) {
+        if (S->menu || S->dragging)
+            goto yield;
+        for (int i = S->count - 1; i >= 0; i--) {
+            int id = S->order[i];
+            Frame hit = frame_for(id, w, h);
+            int sx = mx - hit.x, sy = my - hit.y;
+            if (sx < 0 || sx >= hit.w || sy < 0 || sy >= hit.h)
+                continue;
+            if ((id == 3 && scroll_terminal(-3 * wheel)) ||
+                (id == 1 && scroll_files(wheel, sx, sy))) {
+                scroll_layer = i;
+                goto render;
+            }
+            goto yield;
+        }
+        goto yield;
+    }
+    int start_key = key == 512 + 0x5b || key == 512 + 0x5c;
+    if (S->menu) {
+        if (event == 257) {
+            S->power = 3;
+            start_menu(h);
+            goto yield;
+        }
+        if (!click && key != 27 && !start_key)
+            goto yield;
+        int row = my - (h - 382);
+        if (click && row >= 230 && row < 256 &&
+            ((mx >= 32 && mx < 172) || (mx >= 188 && mx < 338))) {
+            if (!S->power) {
+                S->power = mx < 172 ? 1 : 2;
+                start_menu(h);
+                goto yield;
+            }
+            if (mx >= 188 && S->power != 3) {
+                const char *cmd = S->power == 1 ? "restart" : "shutdown";
+                call(11, (U)cmd, length(cmd), 0, 0);
+                call(0, 2, 0, 0, 0);
+            }
+        }
+        if (click && !S->power && mx >= 28 && mx < 346 && row >= 64 && row < 194 &&
+            (mx - 28) % 164 < 154 && (row - 64) % 70 < 60)
+            page = ((row - 64) / 70) * 2 + (mx - 28) / 164;
+        S->menu = S->power = 0;
+        dismiss = 1;
+        theme = 0;
+        goto activate;
+    }
+    if (start_key || (click && mx >= 12 && mx < 128 && my >= h - 74 && my < h - 18)) {
+        S->menu = 1;
+        S->dragging = 0;
+        start_menu(h);
+        taskbar(w, h);
+        goto yield;
+    }
+    if (page == 1 && F->mode && key) {
+        files_input(key, 0, 0, 0);
+        goto render;
+    }
+    if (key == 27)
+        goto exit;
+    if (click && !theme && my >= 34 && my < h - 90) {
+        for (int i = S->count - 1; i >= 0; i--) {
+            int id = S->order[i];
+            Frame hit = frame_for(id, w, h);
+            if (mx < hit.x || mx >= hit.x + hit.w || my < hit.y || my >= hit.y + hit.h)
+                continue;
+            if (id != page) {
+                page = id;
+                if (mx - hit.x >= 90 && my - hit.y < (id == 3 ? 33 : 46)) {
+                    grab = 1;
+                    S->grab_x = mx - hit.x;
+                    S->grab_y = my - hit.y;
+                }
+                goto activate;
+            }
+            break;
+        }
+    }
+    if (click)
+        S->dragging = 0;
+    if (moving) {
+        if (!S->dragging || page < 0)
+            goto yield;
+        S->dragging = action == DRAG;
+        S->position[page].placed = 1;
+        S->position[page].x = clamp(mx - S->grab_x, 0, w - old.w - 4);
+        S->position[page].y = clamp(my - S->grab_y, 34, h - 99 - old.h);
+        if (S->position[page].x == x && S->position[page].y == y)
+            goto yield;
+    }
+    int cx = mx - x, cy = my - y;
+    int controls = page == 3 ? (cx >= 9 && cx < 76 && cy >= 6 && cy < 26)
+                             : (cx >= 10 && cx < 90 && cy >= 10 && cy < 39);
+    if (click && page >= 0 && !controls && cx >= 0 && cx < old.w && cy >= 0 &&
+        cy < (page == 3 ? 33 : 46)) {
+        S->dragging = 1;
+        S->grab_x = cx;
+        S->grab_y = cy;
+        goto yield;
+    }
+
+    if (moving)
+        goto render;
     if (event == 257)
         receive_output();
-    else if (!event) {
-        landscape(w, h);
-    } else if (click && my >= h - 86 && my < h - 14 && mx >= w / 2 - 144 && mx < w / 2 + 144) {
-        page = (mx - w / 2 + 144) / 72;
-    } else if (click && mx >= x + 10 && mx < x + 90 && my >= y + 10 && my < y + 39) {
+    else if (theme)
+        S->dark = !S->dark;
+    else if (click && my >= h - 86 && my < h - 14 && mx >= w / 2 - 144 && mx < w / 2 + 144) {
+        int id = (mx - w / 2 + 144) / 72;
+        page = id == page ? -1 : id;
+    } else if (click && page == 3) {
+        if (!controls)
+            goto yield;
+        if (cx < 55)
+            page = -1;
+        else {
+            T->zoom = !T->zoom;
+            T->scroll = 0;
+            resize = 1;
+        }
+    } else if (click && controls) {
         page = -1;
-        landscape(w, h);
     } else if (key == 9)
         page = (page + 1) % 4;
     else if (page == 3 && !click) {
+        int old_scroll = T->scroll;
         int action = edit(key);
+        if (!action && old_scroll == T->scroll) {
+            draw_terminal(old, INPUT_ROW);
+            goto yield;
+        }
         if (action == 2)
             call(0, 2, 0, 0, 0);
-        if (action == 1) {
+        if (action == 1)
             page = -1;
-            landscape(w, h);
-        }
     } else if (page != 2 && key >= '1' && key <= '4')
         page = key - '1';
     else if (page == 2) {
+        int previous = S->length, status = S->status;
         if (key == 13 || (click && mx >= x + 406 && mx < x + 536 && my >= y + 54 && my < y + 86)) {
             S->status = call(7, (U)S->note, S->length, 0, 0) == 0 ? 1 : -1;
         } else if (key == 8 && S->length) {
@@ -239,38 +362,80 @@ __attribute__((noreturn, section(".text.entry"))) void _start(U event) {
             S->note[S->length] = 0;
             S->status = 2;
         }
-    } else if (page == 1 && click) {
-        if (mx >= x + 16 && mx < x + 290 && my >= y + 100 && my < y + 289) {
-            int index = S->first + (my - y - 100) / 27;
-            if (filename(index))
-                S->file = index;
+        // Notes edits only append or remove the last character.
+        if (status == 2 && S->status == 2 && previous != S->length) {
+            int pos = previous < S->length ? previous : S->length;
+            int ax = x + 34 + pos % 61 * 8, ay = y + 105 + pos / 61 * 18;
+            box(ax, ay, 10, 16, 0xfff2cf, 0);
+            if (pos % 61 == 60)
+                box(x + 34, ay + 18, 2, 16, 0xfff2cf, 0);
+            if (S->length > previous)
+                call(6, (U)&S->note[pos], 1, pair(ax, ay), pair(1, INK));
+            if (S->length < 476)
+                box(x + 34 + S->length % 61 * 8, y + 105 + S->length / 61 * 18, 2, 16, ACCENT, 0);
+            goto yield;
         }
-        if (my >= y + 60 && my < y + 94) {
-            if (mx >= x + 140 && mx < x + 200 && S->first >= 7)
-                S->first -= 7;
-            if (mx >= x + 200 && mx < x + 270 && filename(S->first + 7))
-                S->first += 7;
-            S->file = S->first;
-        }
+    } else if (page == 1) {
+        files_input(key, click, cx, cy);
+    }
+activate:
+    if (page == 1 && S->page != 1 && !F->mode) {
+        deselect();
+        if (entry(0) < 0)
+            F->dir[0] = 0;
     }
     if (page == 2 && S->page != 2 && S->status != 2 && S->status != -1) {
         S->length = readfile("note", S->note);
         S->status = 0;
     }
+render:;
+    int changed = page != S->page;
+    int hiding = page < 0 && changed;
+    if (changed || resize)
+        S->dragging = grab;
+    if (hiding) {
+        S->count--;
+        page = S->count ? S->order[S->count - 1] : -1;
+    } else if (!event || changed) {
+        raise_window(page);
+    }
+    Frame next = frame_for(page, w, h);
+    if (!event || theme)
+        call(14, S->dark, 0, 0, 0);
+    else if (hiding)
+        restore(old.x, old.y, old.w + 4, old.h + 9);
+    else if (moving || resize)
+        uncover(old, next);
+    if (dismiss)
+        restore(12, h - 382, 352, 284);
+    // Repaint overlapping windows back to front only when exposed.
+    int first = (hiding || moving || resize || theme || dismiss) ? 0 : S->count - 1;
+    if (scroll_layer >= 0)
+        first = scroll_layer;
+    for (int i = first; i >= 0 && i < S->count; i++) {
+        S->page = S->order[i];
+        Frame f = frame_for(S->page, w, h);
+        // A fully covered window cannot contribute pixels to this frame.
+        if (i + 1 < S->count && f.x >= next.x + 18 && f.x + f.w + 4 <= next.x + next.w - 18 &&
+            f.y >= next.y && f.y + f.h + 9 <= next.y + next.h)
+            continue;
+        if (S->page == 3) {
+            int content_only = i == S->count - 1 && !changed && !theme && !dismiss &&
+                               !moving && !resize && (scroll_layer < 0 || scroll_layer == i);
+            draw_terminal(f, content_only ? CONTENT : FULL_WINDOW);
+        } else
+            window(f.x, f.y, w, h);
+    }
     S->page = page;
+    if (event && !changed && !theme && !dismiss)
+        goto yield;
     box(0, 0, w, 34, 0x1c1b39, 0);
     label(18, 9, "Open Os", WHITE, 1);
-    label(144, 9,
-          page < 0    ? "Desktop"
-          : page == 0 ? "System"
-          : page == 3 ? "Terminal"
-          : page == 1 ? "Files"
-                      : "Notes",
-          0xc9c2ff, 1);
-    draw_clock(w);
-    if (page >= 0)
-        window(x, y, w, h);
-    dock(w, h);
+    label(144, 9, app_name(page), 0xc9c2ff, 1);
+    box(w - 190, 4, 104, 26, ACCENT, 8);
+    centered(w - 138, 9, S->dark ? "Light mode" : "Dark mode", WHITE);
+    draw_clock(w, 1);
+    taskbar(w, h);
 yield:
     call(0, 0, 0, 0, 0);
 exit:

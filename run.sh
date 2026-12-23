@@ -31,7 +31,7 @@ cp target/x86_64-open_kernel/debug/open_kernel "${MNT_DIR}/kernel.elf"
 
 echo "🚀 Starting Open Os in QEMU..."
 echo "UEFI menu: 1 Desktop (default) | 2 Terminal"
-echo "Click Terminal in the dock or press 4. Esc opens the full-screen shell."
+echo "Click Start for apps and power options. Press 4 for Terminal. Esc opens the full-screen shell."
 echo "    Press Ctrl-C to stop QEMU."
 # Note: You need the OVMF UEFI firmware. 
 # macOS: brew install qemu (includes OVMF) -> /opt/homebrew/share/qemu/edk2-x86_64-code.fd

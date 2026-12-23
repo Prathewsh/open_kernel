@@ -14,7 +14,13 @@ volatile = "0.2.6"
 x86_64 = "0.15"
 
 [profile.dev]
+opt-level = 2
 panic = "abort"
 
 [profile.release]
 panic = "abort"
+
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+ab_glyph = "0.2"
+epaint_default_fonts = "0.29.1"

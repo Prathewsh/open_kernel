@@ -28,7 +28,7 @@ pub const APPS: [(&str, &[u8]); 4] = [
 const BASE: u64 = 0x2000_0000_0000;
 const CODE_SIZE: usize = 32768;
 const STACK: u64 = BASE + CODE_SIZE as u64 + 4096;
-const STACK_SIZE: usize = 16384;
+const STACK_SIZE: usize = 24576;
 static IN_DESKTOP: AtomicBool = AtomicBool::new(false);
 const DESKTOP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/desktop"));
 const USER: u64 = 5; // present + user
@@ -93,8 +93,20 @@ fn in_stack(ptr: u64, len: u64) -> bool {
 
 #[no_mangle]
 extern "sysv64" fn user_service(number: u64, ptr: u64, len: u64, dest: u64, capacity: u64) -> i64 {
-    if (11..=13).contains(&number) && !IN_DESKTOP.load(Ordering::Relaxed) {
+    if (11..=15).contains(&number) && !IN_DESKTOP.load(Ordering::Relaxed) {
         return -1;
+    }
+    if number == 15 {
+        if capacity != 732 || !in_stack(dest, capacity) {
+            return -1;
+        }
+        let request =
+            unsafe { core::slice::from_raw_parts_mut(dest as *mut u8, capacity as usize) };
+        return crate::vfs::desktop_file(ptr, len as usize, request).unwrap_or(-1);
+    }
+    if number == 14 {
+        crate::graphics::wallpaper(ptr != 0, len, dest);
+        return 0;
     }
     if number == 12 || number == 13 {
         if !in_stack(dest, capacity) || capacity > 1024 {
@@ -162,12 +174,7 @@ extern "sysv64" fn user_service(number: u64, ptr: u64, len: u64, dest: u64, capa
             len as i64
         }
         6 => {
-            crate::graphics::text(
-                dest,
-                text,
-                capacity as u32,
-                (capacity >> 32).clamp(1, 3) as usize,
-            );
+            crate::graphics::text(dest, text, capacity as u32, (capacity >> 32) as usize);
             0
         }
         7 => {

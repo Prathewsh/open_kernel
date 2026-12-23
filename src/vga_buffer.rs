@@ -2,7 +2,7 @@ use bootloader_api::{FrameBufferInfo, PixelFormat};
 use core::fmt;
 use spin::Mutex;
 
-use crate::vga_font::VGA_FONT_8X16;
+use crate::font::{blend, MONO};
 
 const GLYPH_WIDTH: usize = 8;
 const GLYPH_HEIGHT: usize = 16;
@@ -95,13 +95,7 @@ impl Writer {
     }
 
     pub fn clear_screen(&mut self) {
-        let framebuffer = self.framebuffer.expect("framebuffer not initialized");
-        let color = self.background.rgb();
-        for y in 0..framebuffer.height {
-            for x in 0..framebuffer.width {
-                self.write_pixel(x, y, color);
-            }
-        }
+        self.fill_from(0);
         self.column = 0;
         self.row = 0;
     }
@@ -123,65 +117,57 @@ impl Writer {
         }
     }
 
-    fn scroll(&mut self) {
-        let framebuffer = self.framebuffer.expect("framebuffer not initialized");
-        let row_bytes = framebuffer.stride * 4;
-        let scroll_bytes = GLYPH_HEIGHT * row_bytes;
-        let retained_bytes = framebuffer.byte_len.saturating_sub(scroll_bytes);
-        let base = framebuffer.address as *mut u8;
-
+    fn fill_from(&self, row: usize) {
+        let f = self.framebuffer.expect("framebuffer not initialized");
+        let (r, g, b) = self.background.rgb();
+        let value = match f.pixel_format {
+            PixelFormat::Rgb => u32::from_le_bytes([r, g, b, 0]),
+            PixelFormat::Bgr => u32::from_le_bytes([b, g, r, 0]),
+        };
+        // The stride includes padding. init checks that every row fits.
         unsafe {
-            for index in 0..retained_bytes {
-                let value = base.add(index + scroll_bytes).read_volatile();
-                base.add(index).write_volatile(value);
-            }
+            core::arch::asm!("rep stosd",
+                inout("rdi") (f.address as *mut u32).add(row * f.stride) => _,
+                inout("rcx") (f.height - row) * f.stride => _,
+                in("eax") value, options(nostack));
         }
+    }
 
-        let background = self.background.rgb();
-        for y in framebuffer.height.saturating_sub(GLYPH_HEIGHT)..framebuffer.height {
-            for x in 0..framebuffer.width {
-                self.write_pixel(x, y, background);
-            }
+    fn scroll(&mut self) {
+        let f = self.framebuffer.expect("framebuffer not initialized");
+        self.row = f.height / GLYPH_HEIGHT - 1;
+        let retained = self.row * GLYPH_HEIGHT;
+        // Copy forward because the destination starts below the source in memory.
+        unsafe {
+            core::arch::asm!("rep movsd",
+                inout("rsi") (f.address as *const u32).add(GLYPH_HEIGHT * f.stride) => _,
+                inout("rdi") f.address => _,
+                inout("rcx") retained * f.stride => _, options(nostack));
         }
-        self.row = framebuffer.height / GLYPH_HEIGHT - 1;
+        self.fill_from(retained);
     }
 
     fn draw_glyph(&mut self, byte: u8, x: usize, y: usize) {
-        let foreground = self.foreground.rgb();
-        let background = self.background.rgb();
-        let glyph_offset = byte as usize * GLYPH_HEIGHT;
-
-        for glyph_y in 0..GLYPH_HEIGHT {
-            let bits = VGA_FONT_8X16[glyph_offset + glyph_y];
-            for glyph_x in 0..GLYPH_WIDTH {
-                let color = if bits & (0x80 >> glyph_x) != 0 {
-                    foreground
-                } else {
-                    background
-                };
-                self.write_pixel(x + glyph_x, y + glyph_y, color);
-            }
-        }
-    }
-
-    fn write_pixel(&mut self, x: usize, y: usize, (red, green, blue): (u8, u8, u8)) {
-        let framebuffer = self.framebuffer.expect("framebuffer not initialized");
-        if x >= framebuffer.width || y >= framebuffer.height {
+        let f = self.framebuffer.expect("framebuffer not initialized");
+        if x + GLYPH_WIDTH > f.width || y + GLYPH_HEIGHT > f.height {
             return;
         }
-
-        let offset = (y * framebuffer.stride + x) * 4;
-        let (first, second, third) = match framebuffer.pixel_format {
-            PixelFormat::Rgb => (red, green, blue),
-            PixelFormat::Bgr => (blue, green, red),
+        let pack = |(r, g, b)| match f.pixel_format {
+            PixelFormat::Rgb => u32::from_le_bytes([r, g, b, 0]),
+            PixelFormat::Bgr => u32::from_le_bytes([b, g, r, 0]),
         };
-
-        unsafe {
-            let pixel = (framebuffer.address as *mut u8).add(offset);
-            pixel.write_volatile(first);
-            pixel.add(1).write_volatile(second);
-            pixel.add(2).write_volatile(third);
-            pixel.add(3).write_volatile(0);
+        let fg = pack(self.foreground.rgb());
+        let bg = pack(self.background.rgb());
+        let (_, mask) = MONO.glyph(byte);
+        for (row, values) in mask.chunks_exact(GLYPH_WIDTH).enumerate() {
+            let offset = (y + row) * f.stride + x;
+            for (col, &alpha) in values.iter().enumerate() {
+                unsafe {
+                    (f.address as *mut u32)
+                        .add(offset + col)
+                        .write_volatile(blend(bg, fg, alpha));
+                }
+            }
         }
     }
 

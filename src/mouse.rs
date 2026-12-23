@@ -1,4 +1,4 @@
-//! Standard three-byte PS/2 packets on the auxiliary controller port.
+//! PS/2 mouse with optional IntelliMouse wheel packets.
 use spin::Mutex;
 use x86_64::instructions::port::Port;
 
@@ -22,36 +22,46 @@ fn receive() -> Option<u8> {
     ready(1, 1)?;
     Some(unsafe { Port::<u8>::new(0x60).read() })
 }
-fn configure() -> Option<()> {
+fn command(value: u8) -> Option<()> {
+    send(0x64, 0xd4)?;
+    send(0x60, value)?;
+    (receive()? == 0xfa).then_some(())
+}
+fn configure() -> Option<u8> {
     send(0x64, 0xa8)?;
     send(0x64, 0x20)?;
     let config = receive()?;
     send(0x64, 0x60)?;
     send(0x60, (config | 2) & !0x20)?;
-    for cmd in [0xf6, 0xf4] {
-        send(0x64, 0xd4)?;
-        send(0x60, cmd)?;
-        if receive()? != 0xfa {
-            return None;
-        }
+    command(0xf6)?;
+    // The IntelliMouse sample-rate sequence unlocks the fourth byte.
+    for rate in [200, 100, 80] {
+        command(0xf3)?;
+        command(rate)?;
     }
-    Some(())
+    command(0xf2)?;
+    let id = receive()?;
+    command(0xf4)?;
+    Some(id)
 }
 pub fn init() {
-    if configure().is_some() {
+    if let Some(id) = configure() {
+        PACKET.lock().id = id;
         unsafe {
             crate::pic::PICS.lock().write_masks(!0x17, !0x10);
         }
-        crate::serial_println!("[OK] PS/2 mouse");
+        crate::serial_println!("[OK] PS/2 mouse (ID {})", id);
     }
 }
 struct Packet {
-    bytes: [u8; 3],
+    bytes: [u8; 4],
+    id: u8,
     count: usize,
     down: bool,
 }
 static PACKET: Mutex<Packet> = Mutex::new(Packet {
-    bytes: [0; 3],
+    bytes: [0; 4],
+    id: 0,
     count: 0,
     down: false,
 });
@@ -62,17 +72,36 @@ pub fn byte(value: u8) {
         return;
     }
     p.bytes[i] = value;
-    p.count = (i + 1) % 3;
-    if i != 2 {
+    let size = if matches!(p.id, 3 | 4) { 4 } else { 3 };
+    p.count = (i + 1) % size;
+    if p.count != 0 {
         return;
     }
-    let [flags, x, y] = p.bytes;
+    let [flags, x, y, z] = p.bytes;
     let down = flags & 1 != 0;
-    let click = down && !p.down;
+    use crate::interrupts::PointerAction::*;
+    let action = match (p.down, down) {
+        (false, false) => Move,
+        (false, true) => Press,
+        (true, true) => Drag,
+        (true, false) => Release,
+    };
     p.down = down;
-    if flags & 0xc0 == 0 && (click || x != 0 || y != 0) {
+    if flags & 0xc0 != 0 {
+        if matches!(action, Press | Release) {
+            crate::interrupts::pointer(0, 0, action);
+        }
+    } else if matches!(action, Press | Release) || x != 0 || y != 0 {
         let dx = x as i32 - ((flags as i32 & 16) << 4);
         let dy = ((flags as i32 & 32) << 3) - y as i32;
-        crate::interrupts::pointer(dx, dy, click);
+        crate::interrupts::pointer(dx, dy, action);
+    }
+    let wheel = match p.id {
+        3 => z as i8,
+        4 => (z as i8) << 4 >> 4,
+        _ => 0,
+    };
+    if wheel != 0 {
+        crate::interrupts::wheel(wheel);
     }
 }
