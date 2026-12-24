@@ -16,7 +16,7 @@ Open Os | open_kernel booting...
 EXCEPTION: BREAKPOINT
 InterruptStackFrame {
     instruction_pointer: VirtAddr(
-        0x20b699,
+        0x20bd89,
     ),
     code_segment: SegmentSelector {
         index: 1,
@@ -38,7 +38,7 @@ InterruptStackFrame {
 [OK] Box<u64>  = 0xdeadbeef  (@ 0x444444440000)
 [OK] Vec<u32>  = [0, 1, 4, 9, 16, 25, 36, 49]
 [OK] String    = "hello from the kernel heap"
-[  ] memory map: 104 regions
+[  ] memory map: 105 regions
 [OK] mounted /disk
 [OK] scheduler: PIT 100 Hz, shell pid 1
 [OK] scheduler initialized
@@ -46,13 +46,30 @@ InterruptStackFrame {
 [OK] interrupts enabled — scheduler running
 [OK] shell ready
 [OK] desktop ready (ring 3)
-root:/> help
+root:/> gui forward
+gui back
+gui forward
+gui go hi
+gui back
+gui back
+gui back
+gui back
+gui go youtube.com
+gui link 000
+gui back
+gui go what is youtube
+gui link 000
+gui back
+gui go imprathewsh
+help
 uname       : prints system information
 sysinfo     : shows detailed system info
 meminfo     : displays heap memory stats
 cpuid       : displays CPU hardware info
 desktop     : open the graphical desktop
-run <path>  : execute a user ELF (try run /bin/hello)
+web <query> : DuckDuckGo or HTTPS URL, next/prev, web <number>
+download URL: save EXE to /home/download.exe (RAM)
+run <path>  : bundled ELF or limited x64 PE
 vmap        : show kernel and foreground page tables
 drivers     : lists storage & graphics drivers in driver model
 ifconfig    : displays network stack interface configuration
@@ -85,5 +102,21 @@ clear       : clears the screen
 panic       : triggers kernel panic test
 reboot      : restarts the system (alias: restart)
 shutdown    : powers off the system
+matrix
+0 1 0 1 1 0 1 0 0 1 0 1 1 0 1
+ 1 0 1 0 0 1 0 1 1 0 1 0 0 1 0
+ 0 1 1 0 1 0 1 0 0 1 0 1 1 0 1
+ MATRIX DIGITAL RAIN INITIALIZED
+ps /tasks
+pid state       runs name
+  1 Running 6913 shell
+quit
+unknown command: quit
+gui back
+gui back
+gui back
+gui back
+gui back
+gui back
 shutdown
 shutting down system...
