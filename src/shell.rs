@@ -1,3 +1,4 @@
+mod web;
 mod calc;
 pub(crate) mod terminal;
 
@@ -42,6 +43,7 @@ fn desktop_event(event: interrupts::KeyEvent) {
     };
     let mut result = crate::process_memory::desktop(code);
     if result == Ok(2) {
+        crate::graphics::present(&mut cursor);
         terminal::execute();
         result = crate::process_memory::desktop(257);
     }
@@ -134,7 +136,9 @@ sysinfo     : shows detailed system info
 meminfo     : displays heap memory stats
 cpuid       : displays CPU hardware info
 desktop     : open the graphical desktop
-run <path>  : execute a user ELF (try run /bin/hello)
+web <query> : DuckDuckGo or HTTPS URL, next/prev, web <number>
+download URL: save EXE to /home/download.exe (RAM)
+run <path>  : bundled ELF or limited x64 PE
 vmap        : show kernel and foreground page tables
 drivers     : lists storage & graphics drivers in driver model
 ifconfig    : displays network stack interface configuration
@@ -171,6 +175,11 @@ shutdown    : powers off the system";
             println!("{}", help_text);
         }
         "desktop" => desktop_event(interrupts::KeyEvent::Char('\0')),
+        "web" | "search" | "download" | "next" | "prev" => {
+            let msg = web::command(cmd_name, args).unwrap_or_else(|e| format!("web: {}", e));
+            serial_println!("{}", msg);
+            println!("{}", msg);
+        }
         "run" => {
             let msg = match crate::process_memory::run(args) {
                 Ok(0) => return,

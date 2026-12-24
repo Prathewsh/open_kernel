@@ -59,6 +59,11 @@ pub fn execute() {
     }
     crate::serial_println!("{}", line);
     match cmd.split_whitespace().next() {
+        Some("gui") => {
+            let response = super::web::command("gui", cmd.get(4..).unwrap_or(""))
+                .unwrap_or_else(|e| format!("Error: {}", e));
+            capture(format_args!("{}", response));
+        }
         Some("clear") => crate::print!("\x0c"),
         Some("desktop") => crate::println!("The desktop is already open. Use Tab to switch views."),
         Some("panic") => crate::println!("Use the full-screen shell for the kernel panic test."),

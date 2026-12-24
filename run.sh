@@ -54,7 +54,7 @@ if [ ! -e "$DATA_IMG" ]; then
     dd if=/dev/zero of="$DATA_IMG" bs=512 seek=2047 count=1 conv=notrunc 2>/dev/null
 fi
 
-qemu-system-x86_64 \
+python3 web_bridge.py qemu-system-x86_64 \
     -drive if=pflash,format=raw,readonly=on,file="${OVMF_PATH}" \
     -drive format=raw,file=fat:rw:"${MNT_DIR}" \
     -drive if=ide,index=1,format=raw,file="${DATA_IMG}" \

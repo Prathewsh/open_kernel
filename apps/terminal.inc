@@ -131,7 +131,7 @@ enum { FULL_WINDOW, INPUT_ROW, CONTENT };
 static void draw_terminal(Frame f, int update) {
     if (!T->prompt[0]) {
         update_prompt();
-        const char *welcome = "Open Os shell   Type help for commands.\n";
+        const char *welcome = "Open Os shell   Type help for commands.   DuckDuckGo: web <query>\n";
         append(welcome, length(welcome));
     }
     int x = f.x, y = f.y, right = x + f.w;

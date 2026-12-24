@@ -28,7 +28,7 @@ pub const APPS: [(&str, &[u8]); 4] = [
 const BASE: u64 = 0x2000_0000_0000;
 const CODE_SIZE: usize = 32768;
 const STACK: u64 = BASE + CODE_SIZE as u64 + 4096;
-const STACK_SIZE: usize = 24576;
+const STACK_SIZE: usize = 32768;
 static IN_DESKTOP: AtomicBool = AtomicBool::new(false);
 const DESKTOP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/desktop"));
 const USER: u64 = 5; // present + user
@@ -228,12 +228,17 @@ fn kernel_root() -> u64 {
     Cr3::read().0.start_address().as_u64()
 }
 
+mod pe;
+
 pub fn run(path: &str) -> Result<i64, &'static str> {
     let path = crate::vfs::resolve_path(path);
     let image = crate::vfs::FS
         .lock()
         .read_file(&path)
         .ok_or("file not found")?;
+    if image.starts_with(b"MZ") {
+        return pe::run(&image);
+    }
     segment(&image).ok_or("invalid or unsupported ELF")?;
     // Only ship known applications while the exception handlers and ABI are limited.
     if !APPS.iter().any(|(_, bytes)| *bytes == image.as_slice()) {

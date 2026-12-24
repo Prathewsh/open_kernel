@@ -18,6 +18,9 @@ def boot(root, terminal, workspace=False):
         "-drive", f"if=ide,index=1,format=raw,file={root / 'data.img'}",
         "-serial", f"file:{log}", "-machine", "pc", "-no-reboot",
     ]
+    if os.environ.get("BROWSER_TEST"):
+        import sys
+        args[:0] = [sys.executable, "web_bridge.py"]
     if workspace:
         args.remove("-no-reboot")
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as vm:
@@ -88,6 +91,29 @@ def boot(root, terminal, workspace=False):
                     px, py = x, y
                     send("mouse_button 1")
                     send("mouse_button 0")
+
+                if os.environ.get("BROWSER_TEST"):
+                    click(68, height-50)
+                    click(236, height-350)
+                    type_keys([*"rust", "spc", *"language", "ret"])
+                    wait_for(b"gui go rust language")
+                    time.sleep(3)
+                    results = screenshot()[2]
+                    if os.environ.get("BROWSER_SCREEN"):
+                        shutil.copy(screen, os.environ["BROWSER_SCREEN"])
+                    click(690, 270)
+                    wait_for(b"gui link 000")
+                    time.sleep(3)
+                    def content(frame):
+                        return b''.join(frame[(y*width+490)*3:(y*width+1430)*3]
+                                        for y in range(250, 850))
+                    assert content(screenshot()[2]) != content(results)
+                    click(520, 212)
+                    wait_for(b"gui back")
+                    time.sleep(.5)
+                    assert content(screenshot()[2]) == content(results)
+                    send("quit")
+                    return
 
                 def power(restart):
                     click(68, height - 50)
@@ -289,7 +315,7 @@ def boot(root, terminal, workspace=False):
             assert empty[line_size:] == bytes.fromhex("222834") * (960 * 16 * 28)
             type_keys(["pgup"])
             assert output() == empty, "clear left stale scrollback"
-            type_keys(["tab", "3", "ret", "esc"])
+            type_keys(["tab", "tab", "3", "ret", "esc"])
             time.sleep(.7)
             type_keys([*"cat", "spc", "slash", *"disk", "slash", *"note", "ret"])
             wait_for(b"cat /disk/note\nhi\n")
@@ -308,6 +334,10 @@ def main():
                     boot_dir / "BOOTX64.EFI")
         shutil.copy("target/x86_64-open_kernel/debug/open_kernel", root / "boot/kernel.elf")
         (root / "data.img").write_bytes(b"OPENKERNEL-DISK1".ljust(1024 * 1024, b"\0"))
+        if os.environ.get("BROWSER_TEST"):
+            boot(root, False, workspace=True)
+            print("Browser search, link and back passed")
+            return
         if os.environ.get("WORKSPACE_TEST"):
             boot(root, False, workspace=True)
             print("Start, file management, restart, persistence and shutdown passed")

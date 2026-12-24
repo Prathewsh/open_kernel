@@ -5,7 +5,7 @@ typedef unsigned int Color;
 #include "terminal.h"
 typedef struct {
     int page, length, status, clock_minute;
-    int menu, power, order[4], count;
+    int menu, power, order[5], count;
     struct {
         struct {
             char path[256], data[476];
@@ -16,13 +16,17 @@ typedef struct {
     } files;
     char note[477];
     Terminal terminal;
+    struct {
+        char address[117], response[7169], error[128];
+        int offsets[256], count, scroll, selected, loading;
+    } browser;
     int dark;
     struct {
         int x, y, placed;
-    } position[4];
+    } position[5];
     int dragging, grab_x, grab_y;
 } State;
-_Static_assert(sizeof(State) < 20480, "reserve 4 KiB of call stack");
+_Static_assert(sizeof(State) < 28672, "reserve 4 KiB of call stack");
 #define S ((State *)0x200000009000UL)
 #define INK 0x222442
 #define WHITE 0xffffff
@@ -67,7 +71,7 @@ static void number(int x, int y, U value, Color color, int scale) {
     mono(x, y, buf + n, color, scale);
 }
 static void icon(int x, int y, int id) {
-    const Color colors[] = {0x8066ee, 0x409bea, 0xf3af45, 0x353958};
+    const Color colors[] = {0x8066ee, 0x409bea, 0xf3af45, 0x353958, 0x137f98};
     box(x, y, 42, 42, colors[id], 11);
     if (id == 0) {
         for (int i = 0; i < 4; i++)
@@ -80,6 +84,12 @@ static void icon(int x, int y, int id) {
         box(x + 10, y + 7, 22, 28, WHITE, 3);
         for (int j = 0; j < 3; j++)
             box(x + 14, y + 14 + 6 * j, 14 - j * 2, 2, 0xdf9953, 0);
+    } else if (id == 4) {
+        box(x+7,y+7,28,28,WHITE,14);
+        box(x+9,y+9,24,24,0x137f98,12);
+        box(x+15,y+8,12,26,WHITE,6);
+        box(x+17,y+10,8,22,0x137f98,4);
+        box(x+8,y+20,26,2,WHITE,0);
     } else
         label(x + 13, y + 12, ">_", WHITE, 1);
 }
@@ -104,6 +114,7 @@ static int clamp(int value, int low, int high) {
 #include "terminal.inc"
 #include "files.inc"
 #include "taskbar.inc"
+#include "browser.inc"
 static void window(int x, int y, int w, int h) {
     box(x + 4, y + 9, 560, 320, 0x3c305f, 18);
     box(x, y, 560, 320, PAPER, 18);
@@ -125,7 +136,7 @@ static void window(int x, int y, int w, int h) {
         number(x + 308, y + 190, h, INK, 1);
         label(x + 46, y + 220, "Heap used (KiB)", MUTED, 1);
         number(x + 244, y + 220, call(9, 0, 0, 0, 0) / 1024, INK, 1);
-        label(x + 30, y + 276, "1 System     2 Files     3 Notes     4 Terminal", MUTED, 1);
+        label(x + 30, y + 276, "1 System     2 Files     3 Notes     4 Terminal     5 Browser", MUTED, 1);
     } else if (S->page == 1) {
         draw_files(x, y);
     } else {
@@ -157,6 +168,12 @@ static void draw_clock(int w, int force) {
 static Frame frame_for(int page, int w, int h) {
     Frame f =
         page == 3 ? terminal_frame(w, h) : (Frame){(w - 560) / 2, (h - 320) / 2 - 26, 560, 320};
+    if (page == 4) {
+        f.w = clamp(w - 28, 560, 960);
+        f.h = clamp(h - 160, 320, 740);
+        f.x = (w - f.w) / 2;
+        f.y = (h - f.h - 56) / 2;
+    }
     if (page == 0) {
         f.x -= 96;
         f.y -= 60;
@@ -220,7 +237,8 @@ __attribute__((noreturn, section(".text.entry"))) void _start(U event) {
             int sx = mx - hit.x, sy = my - hit.y;
             if (sx < 0 || sx >= hit.w || sy < 0 || sy >= hit.h)
                 continue;
-            if ((id == 3 && scroll_terminal(-3 * wheel)) ||
+            if ((id == 4 && browser_scroll(hit, -wheel)) ||
+                (id == 3 && scroll_terminal(-3 * wheel)) ||
                 (id == 1 && scroll_files(wheel, sx, sy))) {
                 scroll_layer = i;
                 goto render;
@@ -255,6 +273,8 @@ __attribute__((noreturn, section(".text.entry"))) void _start(U event) {
         if (click && !S->power && mx >= 28 && mx < 346 && row >= 64 && row < 194 &&
             (mx - 28) % 164 < 154 && (row - 64) % 70 < 60)
             page = ((row - 64) / 70) * 2 + (mx - 28) / 164;
+        if (click && !S->power && mx >= 192 && mx < 346 && row >= 20 && row < 46)
+            page = 4;
         S->menu = S->power = 0;
         dismiss = 1;
         theme = 0;
@@ -316,11 +336,13 @@ __attribute__((noreturn, section(".text.entry"))) void _start(U event) {
 
     if (moving)
         goto render;
-    if (event == 257)
+    if (event == 257 && page == 4)
+        browser_receive();
+    else if (event == 257)
         receive_output();
     else if (theme)
         S->dark = !S->dark;
-    else if (click && my >= h - 86 && my < h - 14 && mx >= w / 2 - 144 && mx < w / 2 + 144) {
+    else if (click && my >= h - 86 && my < h - 14 && mx >= w / 2 - 144 && mx < w / 2 + 216) {
         int id = (mx - w / 2 + 144) / 72;
         page = id == page ? -1 : id;
     } else if (click && page == 3) {
@@ -336,7 +358,9 @@ __attribute__((noreturn, section(".text.entry"))) void _start(U event) {
     } else if (click && controls) {
         page = -1;
     } else if (key == 9)
-        page = (page + 1) % 4;
+        page = (page + 1) % 5;
+    else if (page == 4)
+        browser_input(old, key, click, cx, cy);
     else if (page == 3 && !click) {
         int old_scroll = T->scroll;
         int action = edit(key);
@@ -348,7 +372,7 @@ __attribute__((noreturn, section(".text.entry"))) void _start(U event) {
             call(0, 2, 0, 0, 0);
         if (action == 1)
             page = -1;
-    } else if (page != 2 && key >= '1' && key <= '4')
+    } else if (page != 2 && key >= '1' && key <= '5')
         page = key - '1';
     else if (page == 2) {
         int previous = S->length, status = S->status;
@@ -419,7 +443,9 @@ render:;
         if (i + 1 < S->count && f.x >= next.x + 18 && f.x + f.w + 4 <= next.x + next.w - 18 &&
             f.y >= next.y && f.y + f.h + 9 <= next.y + next.h)
             continue;
-        if (S->page == 3) {
+        if (S->page == 4)
+            draw_browser(f);
+        else if (S->page == 3) {
             int content_only = i == S->count - 1 && !changed && !theme && !dismiss &&
                                !moving && !resize && (scroll_layer < 0 || scroll_layer == i);
             draw_terminal(f, content_only ? CONTENT : FULL_WINDOW);

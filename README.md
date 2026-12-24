@@ -14,7 +14,7 @@ rustup component add rust-src --toolchain nightly
 rustup target add x86_64-unknown-uefi --toolchain nightly
 ```
 
-Install Clang, QEMU and OVMF. The launcher checks the firmware paths below.
+Install Python 3.9+, Clang, QEMU and OVMF. The launcher checks the firmware paths below.
 
 | Host | Install | Firmware |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ The bootloader requests 1920×1080 and falls back to the firmware display mode. 
 
 | Action | How to do it |
 | --- | --- |
-| Launch an app | Click **Start** or press the Windows key, then select System, Files, Notes or Terminal. Press Esc to dismiss Start. |
+| Launch an app | Click **Start** or press the Windows key, then select System, Files, Notes, Terminal or Browser. Press Esc to dismiss Start. |
 | Switch windows | Click a visible part of a window, use its taskbar icon or press Tab to cycle through apps. |
 | Move a window | Drag its title bar. Each app remembers its position for the desktop session. |
 | Hide or restore | Click the active taskbar icon to hide the window. Click the icon again to bring it back. |
@@ -58,6 +58,22 @@ Select an item to preview or rename it. **Up** or Backspace goes to the parent f
 Use **Cut** to move a file or folder, or **Copy** to duplicate a file. Open the destination and choose **Paste**. You can change the name before confirming. Paste refuses to overwrite an existing item. **Delete** asks for confirmation and only removes empty folders or individual files.
 
 **Notes** is a shortcut to `/disk/note`. Type a note and press Enter or click **Save**. Enter `run /bin/note` in Terminal to read it.
+
+### DuckDuckGo and EXE downloads
+
+![Desktop Browser showing live DuckDuckGo search results](browser.png)
+
+Start with `./run.sh`. Click **Start → Browser**, click the globe on the taskbar or press **5** from System. Type a query in the search bar and press Enter or click **Search**. Click a result to open its reading view. Use **Back** and **Forward** for history, and the wheel or **Next** and **Previous** to scroll. Click the address field to replace its contents. You can also enter a full HTTPS URL.
+
+The browser displays text and links in a graphical window. It keeps up to 12 history entries and shows a limited excerpt of long pages.
+
+For optional shell access, try `web rust language` to search DuckDuckGo or `web https://example.org` to open a page. Follow a numbered link with `web 1`. Use `next` and `prev` to read more of the current page. Use `search 42` for a numeric query.
+
+The browser uses a Python helper on the host over QEMU COM2. The helper sends searches to DuckDuckGo Lite and fetches public HTTPS pages over IPv4. It reads up to 512,000 bytes per page. Requests pause the shell until completion or timeout. Pages display as ASCII text without scripts, forms or images.
+
+Use `download 2` for link 2 or `download https://example.org/program.exe` with a real EXE URL. The 24 KiB maximum and single RAM file keep downloads within the kernel heap budget. Run it with `run /home/download.exe`. Remove it with `rm /home/download.exe` before downloading another. Rebooting clears it.
+
+The guest interprets a small subset of import-free x64 PE32+ programs. It supports 32-bit register moves, arithmetic, comparisons, short jumps and returning an exit code in EAX. Execution stops after 100,000 instructions. Windows APIs, memory operands, installers and typical Windows applications are unsupported. The bundled ELF allowlist still applies to native execution.
 
 ### Terminal
 
@@ -119,7 +135,7 @@ The disk format has no journal or crash recovery. Use **Start → Shut down** be
 [`build.rs`](build.rs) compiles the C desktop and assembly programs in [`apps/`](apps/) and links each as a separate
 x86-64 ELF executable. The kernel bundles command-line programs in the RAM filesystem and loads the desktop ELF directly.
 The loader accepts only the bundled binaries with a single read-only,
-executable segment of at most 32 KiB. The desktop and command-line programs use separate 24 KiB
+executable segment of at most 32 KiB. The desktop and command-line programs use separate 32 KiB
 non-executable stacks with an unmapped guard page.
 
 The shell waits for one foreground program at a time. It switches to a
@@ -184,6 +200,8 @@ cargo build
 python3 tests/desktop_smoke.py
 WORKSPACE_TEST=1 python3 tests/desktop_smoke.py
 python3 tests/scheduler_smoke.py
+python3 tests/web_smoke.py
+BROWSER_TEST=1 python3 tests/desktop_smoke.py  # live DuckDuckGo and first result
 ```
 
 | Test | Coverage |

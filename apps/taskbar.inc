@@ -3,7 +3,7 @@ static const char *app_name(int id) {
            : id == 1 ? "Files"
            : id == 2 ? "Notes"
            : id == 3 ? "Terminal"
-                     : "Desktop";
+                     : id == 4 ? "Browser" : "Desktop";
 }
 static void raise_window(int page) {
     int n = 0;
@@ -20,7 +20,7 @@ static void taskbar(int w, int h) {
     for (int i = 0; i < 4; i++)
         box(26 + i % 2 * 13, h - 58 + i / 2 * 13, 11, 11, 0x82cfff, 1);
     label(64, h - 54, "Start", WHITE, 1);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         int x = w / 2 - 123 + i * 72;
         if (i == S->page)
             box(x - 12, h - 84, 66, 76, 0x33385c, 10);
@@ -31,13 +31,15 @@ static void taskbar(int w, int h) {
             if (S->order[j] == i)
                 box(x + 11, h - 15, 20, 3, i == S->page ? 0x81cdff : 0x888bad, 1);
     }
-    label(w - 112, h - 54, "Open Os", 0xb3b7d8, 1);
+    if (w >= 700) label(w - 112, h - 54, "Open Os", 0xb3b7d8, 1);
 }
 static void start_menu(int h) {
     int y = h - 382;
     box(12, y, 352, 284, 0x2c3053, 16);
     box(13, y + 1, 350, 282, PAPER, 15);
     label(32, y + 18, "Open Os", INK, 2);
+    if (!S->power)
+        button(192, y + 20, 154, "Browser", 1);
     if (S->power) {
         label(32, y + 86,
               S->power == 1   ? "Restart this computer?"

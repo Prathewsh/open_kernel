@@ -461,3 +461,7 @@ pub fn desktop_file(op: u64, arg: usize, request: &mut [u8]) -> Option<i64> {
     };
     ok.then_some(0)
 }
+
+pub(crate) fn create_download(path: &str, bytes: &[u8]) -> bool {
+    store(path, Some(bytes), true)
+}
