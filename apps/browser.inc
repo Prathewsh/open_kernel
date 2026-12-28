@@ -11,10 +11,10 @@ static void browser_text(int x, int y, const char *s, int limit, Color color) {
 }
 static void draw_browser(Frame f) {
     int x = f.x, y = f.y, w = f.w, h = f.h;
-    box(x + 4, y + 9, w, h, 0x3c305f, 18);
-    box(x, y, w, h, WHITE, 18);
-    box(x, y, w, 104, 0xe4eaf5, 16);
-    box(x, y + 33, w, 71, 0xe4eaf5, 0);
+    shadow(x, y, w, h);
+    box(x, y, w, h, PAPER, 10);
+    box(x, y, w, 104, 0x303d41, 16);
+    box(x, y + 33, w, 71, 0x303d41, 0);
     box(x + 17, y + 16, 14, 14, 0xfb696d, 7);
     label(x + 43, y + 15, "Close", MUTED, 1);
     centered(x + w / 2, y + 15, "Browser  /  DuckDuckGo", INK);
@@ -22,17 +22,18 @@ static void draw_browser(Frame f) {
     button(x + 66, y + 57, 68, "Forward", 0);
     int cols = (w - 266) / 8, n = length(B->address);
     box(x + 144, y + 49, w - 248, 42, 0xacc3dd, 18);
-    box(x + 145, y + 50, w - 250, 40, WHITE, 17);
+    box(x + 145, y + 50, w - 250, 40, 0x1c2629, 17);
     int start = n > cols ? n - cols : 0;
     if (B->selected && n)
-        box(x + 156, y + 59, (n - start) * 8 + 4, 22, 0xd2e6ff, 3);
+        box(x + 156, y + 59, (n - start) * 8 + 4, 22, 0x354c4a, 3);
     if (n)
         mono(x + 158, y + 62, B->address + start, INK, 1);
     else
         label(x + 164, y + 62, "Search or enter an HTTPS address", MUTED, 1);
     box(x + 158 + (n - start) * 8, y + 61, 2, 18, ACCENT, 0);
-    box(x + w - 94, y + 50, 80, 40, 0x11677b, 17);
+    box(x + w - 94, y + 50, 80, 40, 0x75cbbd, 17);
     centered(x + w - 54, y + 62, "Search", WHITE);
+    resize_grip(x, y, w, h);
     if (B->loading || B->error[0]) {
         browser_text(x + 24, y + 134, B->loading ? "Loading..." : B->error, (w - 48) / 8, INK);
         return;
@@ -50,14 +51,14 @@ static void draw_browser(Frame f) {
         char *title = B->response + B->offsets[i + B->scroll];
         char *url = title + length(title) + 1, *detail = url + length(url) + 1;
         int limit = (w - 64) / 8;
-        browser_text(x + 30, top + 6, title, limit, *url ? 0x224bbb : INK);
+        browser_text(x + 30, top + 6, title, limit, *url ? 0x59c9b0 : INK);
         if (*url)
             browser_text(x + 30, top + 27, url, limit, 0x147665);
         int line = top + (*url ? 48 : 27);
         browser_text(x + 30, line, detail, limit, MUTED);
         if (length(detail) > limit)
             browser_text(x + 30, line + 18, detail + limit, limit, MUTED);
-        box(x + 24, top + 92, w - 48, 1, 0xe4eaf5, 0);
+        box(x + 24, top + 92, w - 48, 1, 0x303d41, 0);
     }
     button(x + 20, y + h - 40, 82, "Previous", 0);
     number(x + 120, y + h - 35, B->scroll + 1, INK, 1);

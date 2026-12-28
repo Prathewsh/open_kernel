@@ -2,8 +2,8 @@
 #![no_std]
 
 use bootloader_api::{
-    BootInfo, FrameBufferInfo, MemoryMap, MemoryRegion, MemoryRegionRange, MemoryRegionType,
-    PixelFormat as BootPixelFormat,
+    BootInfo, FrameBufferInfo, ImageInfo, MemoryMap, MemoryRegion, MemoryRegionRange,
+    MemoryRegionType, PixelFormat as BootPixelFormat,
 };
 use uefi::prelude::*;
 use uefi::proto::console::gop::{GraphicsOutput, PixelFormat};
@@ -14,7 +14,7 @@ use uefi_services::println;
 #[entry]
 fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
     uefi_services::init(&mut system_table).unwrap();
-    let desktop = choose_mode(&mut system_table);
+    let (desktop, requested_resolution) = choose_mode(&mut system_table);
     println!("  Loading Open Os (open_kernel)...");
 
     // Get the boot services instance
@@ -135,6 +135,10 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
 
     let entry_point = elf_file.header.pt2.entry_point();
 
+    let wallpapers = [
+        load_wallpaper(&mut root_dir, boot_services, cstr16!("light.wall")),
+        load_wallpaper(&mut root_dir, boot_services, cstr16!("dark.wall")),
+    ];
     // Drop file system handles to release the borrow on boot_services
     drop(file);
     drop(root_dir);
@@ -146,14 +150,15 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
     let mut gop = boot_services
         .open_protocol_exclusive::<GraphicsOutput>(gop_handle)
         .expect("Failed to open Graphics Output Protocol");
-    let full_hd = gop.modes().find(|mode| {
-        mode.info().resolution() == (1920, 1080)
+    let requested = requested_resolution.unwrap_or((1920, 1080));
+    let selected_mode = gop.modes().find(|mode| {
+        mode.info().resolution() == requested
             && matches!(
                 mode.info().pixel_format(),
                 PixelFormat::Rgb | PixelFormat::Bgr
             )
     });
-    if let Some(mode) = full_hd {
+    if let Some(mode) = selected_mode {
         if gop.set_mode(&mode).is_err() {
             println!("Using firmware display resolution");
         }
@@ -193,6 +198,7 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
         physical_memory_offset: 0, // In a real scenario, this is where we map all physical memory
         framebuffer: FrameBufferInfo::empty(),
         desktop: false,
+        wallpapers: [ImageInfo::empty(); 2],
     };
 
     unsafe {
@@ -200,6 +206,7 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
         let boot_info = &mut *boot_info_ptr;
         boot_info.framebuffer = framebuffer_info;
         boot_info.desktop = desktop;
+        boot_info.wallpapers = wallpapers;
 
         for desc in memory_map.entries() {
             let region_type = match desc.ty {
@@ -222,22 +229,141 @@ fn efi_main(handle: Handle, mut system_table: SystemTable<Boot>) -> Status {
     }
 }
 
-fn choose_mode(system: &mut SystemTable<Boot>) -> bool {
+fn load_wallpaper(
+    root: &mut uefi::proto::media::file::Directory,
+    services: &uefi::table::boot::BootServices,
+    path: &uefi::CStr16,
+) -> ImageInfo {
+    use uefi::table::boot::{AllocateType, MemoryType};
+    let mut load = || -> Option<ImageInfo> {
+        let mut file = match root
+            .open(path, FileMode::Read, FileAttribute::empty())
+            .ok()?
+            .into_type()
+            .ok()?
+        {
+            uefi::proto::media::file::FileType::Regular(file) => file,
+            _ => return None,
+        };
+        let mut metadata = [0; 512];
+        let size = file.get_info::<FileInfo>(&mut metadata).ok()?.file_size() as usize;
+        let mut header = [0u8; 8];
+        if file.read(&mut header).ok()? != 8 {
+            return None;
+        }
+        let width = u32::from_le_bytes(header[..4].try_into().ok()?) as usize;
+        let height = u32::from_le_bytes(header[4..].try_into().ok()?) as usize;
+        if width == 0 || height == 0 || width > 8192 || height > 8192 {
+            return None;
+        }
+        let bytes = width.checked_mul(height)?.checked_mul(3)?;
+        if bytes > 64 * 1024 * 1024 || size != bytes + 8 {
+            return None;
+        }
+        let pages = (bytes + 4095) / 4096;
+        let address = services
+            .allocate_pages(AllocateType::AnyPages, MemoryType::LOADER_DATA, pages)
+            .ok()?;
+        let pixels = unsafe { core::slice::from_raw_parts_mut(address as *mut u8, bytes) };
+        let mut read = 0;
+        while read < bytes {
+            match file.read(&mut pixels[read..]) {
+                Ok(n) if n > 0 => read += n,
+                _ => {
+                    let _ = services.free_pages(address, pages);
+                    return None;
+                }
+            }
+        }
+        Some(ImageInfo {
+            address,
+            width,
+            height,
+        })
+    };
+    load().unwrap_or_else(|| {
+        println!("Wallpaper fallback: {}", path);
+        ImageInfo::empty()
+    })
+}
+
+fn choose_mode(system: &mut SystemTable<Boot>) -> (bool, Option<(usize, usize)>) {
     use uefi::proto::console::text::Key;
     let _ = system.stdout().clear();
     println!("\n  Open Os   /   UEFI\n");
     println!("  [1]  Desktop");
-    println!("  [2]  Terminal\n");
+    println!("  [2]  Terminal");
+    println!("  [3]  Hardware display resolution\n");
     println!("  Starting Desktop in 3 seconds...\n");
     for _ in 0..60 {
         if let Ok(Some(Key::Printable(key))) = system.stdin().read_key() {
             match char::from(key) {
-                '1' | '\r' => return true,
-                '2' => return false,
+                '1' | '\r' => return (true, None),
+                '2' => return (false, None),
+                '3' => return (true, choose_resolution(system)),
                 _ => {}
             }
         }
         system.boot_services().stall(50_000);
     }
-    true
+    (true, None)
+}
+
+// Set actual hardware modes while UEFI boot services and GOP are available.
+fn choose_resolution(system: &mut SystemTable<Boot>) -> Option<(usize, usize)> {
+    use uefi::proto::console::text::Key;
+    let mut available = [None; 8];
+    let mut count = 0;
+    {
+        let services = system.boot_services();
+        let handle = services.get_handle_for_protocol::<GraphicsOutput>().ok()?;
+        let gop = services
+            .open_protocol_exclusive::<GraphicsOutput>(handle)
+            .ok()?;
+        let current = gop.current_mode_info().resolution();
+        for candidate in [
+            (1920, 1080),
+            (2560, 1440),
+            (3840, 2160),
+            (1600, 900),
+            (1280, 720),
+            (1024, 768),
+            current,
+        ] {
+            if available[..count].contains(&Some(candidate)) {
+                continue;
+            }
+            if gop.modes().any(|mode| {
+                mode.info().resolution() == candidate
+                    && matches!(
+                        mode.info().pixel_format(),
+                        PixelFormat::Rgb | PixelFormat::Bgr
+                    )
+            }) {
+                available[count] = Some(candidate);
+                count += 1;
+            }
+        }
+    }
+    println!("\nHardware display resolution (firmware-supported modes)");
+    for (i, mode) in available[..count].iter().enumerate() {
+        let (w, h) = mode.unwrap();
+        println!("  [{}] {} x {}", i + 1, w, h);
+    }
+    println!("Choose a number, or Enter for the default 1920 x 1080.");
+    loop {
+        if let Ok(Some(Key::Printable(key))) = system.stdin().read_key() {
+            let key = char::from(key);
+            if key == '\r' {
+                return None;
+            }
+            if ('1'..='8').contains(&key) {
+                let index = key as usize - '1' as usize;
+                if index < count {
+                    return available[index];
+                }
+            }
+        }
+        system.boot_services().stall(50_000);
+    }
 }

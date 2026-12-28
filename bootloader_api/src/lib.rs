@@ -8,6 +8,25 @@ pub struct BootInfo {
     pub physical_memory_offset: u64,
     pub framebuffer: FrameBufferInfo,
     pub desktop: bool,
+    pub wallpapers: [ImageInfo; 2],
+}
+
+/// RGB8 texture loaded by firmware into reserved pages, outside the kernel heap.
+#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+pub struct ImageInfo {
+    pub address: u64,
+    pub width: usize,
+    pub height: usize,
+}
+impl ImageInfo {
+    pub const fn empty() -> Self {
+        Self {
+            address: 0,
+            width: 0,
+            height: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

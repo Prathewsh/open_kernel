@@ -14,6 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import web_bridge
 
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from boot_assets import copy_wallpapers
+
+
 def fixture(url, binary):
     if not binary:
         assert url == "https://lite.duckduckgo.com/lite/?q=test+exe"
@@ -40,6 +45,7 @@ def main():
         boot.mkdir(parents=True)
         shutil.copy("bootloader/target/x86_64-unknown-uefi/debug/my_bootloader.efi",
                     boot / "BOOTX64.EFI")
+        copy_wallpapers(disk)
         shutil.copy("target/x86_64-open_kernel/debug/open_kernel", disk / "kernel.elf")
         args = [
             "qemu-system-x86_64", "-display", "none", "-monitor", "none",

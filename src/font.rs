@@ -21,6 +21,37 @@ pub static TITLE: Font = Font {
     atlas: include_bytes!(concat!(env!("OUT_DIR"), "/title")),
 };
 
+macro_rules! scaled_font {
+    ($name:ident, $file:literal, $width:expr, $height:expr) => {
+        static $name: Font = Font {
+            width: $width,
+            height: $height,
+            atlas: include_bytes!(concat!(env!("OUT_DIR"), "/", $file)),
+        };
+    };
+}
+scaled_font!(MONO20, "mono_20", 10, 20);
+scaled_font!(MONO24, "mono_24", 12, 24);
+scaled_font!(MONO32, "mono_32", 16, 32);
+scaled_font!(UI20, "ui_20", 20, 20);
+scaled_font!(UI24, "ui_24", 24, 24);
+scaled_font!(UI32, "ui_32", 32, 32);
+scaled_font!(TITLE40, "title_40", 40, 40);
+scaled_font!(TITLE48, "title_48", 48, 48);
+scaled_font!(TITLE64, "title_64", 64, 64);
+
+pub fn raster_font(family: usize, height: usize) -> &'static Font {
+    let fonts = match family {
+        1 => [&UI, &UI20, &UI24, &UI32],
+        2 => [&TITLE, &TITLE40, &TITLE48, &TITLE64],
+        _ => [&MONO, &MONO20, &MONO24, &MONO32],
+    };
+    *fonts
+        .iter()
+        .min_by_key(|font| font.height.abs_diff(height))
+        .unwrap()
+}
+
 impl Font {
     pub fn glyph(&self, byte: u8) -> (usize, &[u8]) {
         let ch = if (32..=126).contains(&byte) {

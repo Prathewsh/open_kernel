@@ -5,10 +5,22 @@ BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x
 
   [1]  Desktop
   [2]  Terminal
+  [3]  Hardware display resolution
 
   Starting Desktop in 3 seconds...
 
+
+Hardware display resolution (firmware-supported modes)
+  [1] 1920 x 1080
+  [2] 2560 x 1440
+  [3] 3840 x 2160
+  [4] 1600 x 900
+  [5] 1280 x 720
+  [6] 1024 x 768
+  [7] 1280 x 800
+Choose a number, or Enter for the default 1920 x 1080.
   Loading Open Os (open_kernel)...
+[graphics] wallpaper source: 1672x941
 Open Os | open_kernel booting...
 [OK] GDT + TSS
 [OK] IDT
@@ -16,7 +28,7 @@ Open Os | open_kernel booting...
 EXCEPTION: BREAKPOINT
 InterruptStackFrame {
     instruction_pointer: VirtAddr(
-        0x20bd89,
+        0x20d009,
     ),
     code_segment: SegmentSelector {
         index: 1,
@@ -26,7 +38,7 @@ InterruptStackFrame {
         PARITY_FLAG | 0x2,
     ),
     stack_pointer: VirtAddr(
-        0x7e65090,
+        0x1fe64fa0,
     ),
     stack_segment: SegmentSelector {
         index: 2,
@@ -38,7 +50,10 @@ InterruptStackFrame {
 [OK] Box<u64>  = 0xdeadbeef  (@ 0x444444440000)
 [OK] Vec<u32>  = [0, 1, 4, 9, 16, 25, 36, 49]
 [OK] String    = "hello from the kernel heap"
-[  ] memory map: 105 regions
+[  ] memory map: 108 regions
+[OK] PCI discovery: 6 functions
+[OK] driver ramdisk0: ready
+[OK] driver gop-graphics: active
 [OK] mounted /disk
 [OK] scheduler: PIT 100 Hz, shell pid 1
 [OK] scheduler initialized
@@ -46,77 +61,10 @@ InterruptStackFrame {
 [OK] interrupts enabled — scheduler running
 [OK] shell ready
 [OK] desktop ready (ring 3)
-root:/> gui forward
-gui back
-gui forward
-gui go hi
-gui back
-gui back
-gui back
-gui back
-gui go youtube.com
+root:/> [display] desktop 1600x900, zoom 100%, canvas 1600x900
+gui go youtube
+gui go youtube
 gui link 000
-gui back
-gui go what is youtube
-gui link 000
-gui back
-gui go imprathewsh
-help
-uname       : prints system information
-sysinfo     : shows detailed system info
-meminfo     : displays heap memory stats
-cpuid       : displays CPU hardware info
-desktop     : open the graphical desktop
-web <query> : DuckDuckGo or HTTPS URL, next/prev, web <number>
-download URL: save EXE to /home/download.exe (RAM)
-run <path>  : bundled ELF or limited x64 PE
-vmap        : show kernel and foreground page tables
-drivers     : lists storage & graphics drivers in driver model
-ifconfig    : displays network stack interface configuration
-ping <ip>   : sends ICMP echo requests over network stack
-netstat     : displays active network sockets
-modifiers   : displays keyboard modifier states (Shift/Ctrl/Alt)
-irqstat     : timer and input queue statistics
-uptime      : shows system uptime (HH:MM:SS)
-time        : shows current time
-date        : shows current date
-cd <dir>    : changes current working directory
-pwd         : prints current working directory
-ls [path]   : lists files and directories
-tree        : displays directory tree
-cat <file>  : displays content of a file
-touch <file>: creates empty file
-write f txt : writes text content to file
-mkdir <dir> : creates directory
-rm <path>   : removes file or directory
-echo <msg>  : prints argument text
-color <thm> : sets VGA color theme (default|matrix|amber|cyberpunk)
-prompt <str>: changes shell prompt string
-matrix      : displays green ASCII matrix digital rain
-guess <num> : number guessing game (1-10)
-calc <expr> : evaluates basic arithmetic (e.g. calc 12 + 34)
-ps/tasks    : list running tasks
-spawn [name]: creates new background task
-kill <pid>  : terminates running task by PID
-clear       : clears the screen
-panic       : triggers kernel panic test
-reboot      : restarts the system (alias: restart)
-shutdown    : powers off the system
-matrix
-0 1 0 1 1 0 1 0 0 1 0 1 1 0 1
- 1 0 1 0 0 1 0 1 1 0 1 0 0 1 0
- 0 1 1 0 1 0 1 0 0 1 0 1 1 0 1
- MATRIX DIGITAL RAIN INITIALIZED
-ps /tasks
-pid state       runs name
-  1 Running 6913 shell
-quit
-unknown command: quit
-gui back
-gui back
-gui back
-gui back
-gui back
 gui back
 shutdown
 shutting down system...

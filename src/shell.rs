@@ -28,11 +28,16 @@ fn desktop_event(event: interrupts::KeyEvent) {
             if action == interrupts::PointerAction::Move {
                 return;
             }
-            (action as u64) << 62 | (cursor.x as u64) << 32 | cursor.y as u64
+            let (x, y) = crate::graphics::pointer_position(cursor.x, cursor.y);
+            let buttons = if action == interrupts::PointerAction::RightPress {
+                (1u64 << 62) | (1u64 << 61)
+            } else { (action as u64) << 62 };
+            buttons | (x as u64) << 32 | y as u64
         }
         // Wheel events have no button action. Bits 48..55 carry signed ticks.
         KeyEvent::Wheel(delta) => {
-            (delta as u8 as u64) << 48 | (cursor.x as u64) << 32 | cursor.y as u64
+            let (x, y) = crate::graphics::pointer_position(cursor.x, cursor.y);
+            (delta as u8 as u64) << 48 | (x as u64) << 32 | y as u64
         }
         KeyEvent::Char(c) => c as u64,
         KeyEvent::Clock => 256,
@@ -43,13 +48,13 @@ fn desktop_event(event: interrupts::KeyEvent) {
     };
     let mut result = crate::process_memory::desktop(code);
     if result == Ok(2) {
-        crate::graphics::present(&mut cursor);
+        crate::driver::with_display(|display| display.present(&mut cursor));
         terminal::execute();
         result = crate::process_memory::desktop(257);
     }
     match result {
         Ok(0) => {
-            crate::graphics::present(&mut cursor);
+            crate::driver::with_display(|display| display.present(&mut cursor));
             DESKTOP.store(true, Ordering::Relaxed);
             if code == 0 {
                 serial_println!("[OK] desktop ready (ring 3)");
@@ -57,6 +62,7 @@ fn desktop_event(event: interrupts::KeyEvent) {
         }
         status => {
             cursor.hide();
+            crate::graphics::reset_view();
             DESKTOP.store(false, Ordering::Relaxed);
             vga_buffer::clear_screen();
             if status != Ok(1) {
@@ -141,6 +147,8 @@ download URL: save EXE to /home/download.exe (RAM)
 run <path>  : bundled ELF or limited x64 PE
 vmap        : show kernel and foreground page tables
 drivers     : lists storage & graphics drivers in driver model
+gfxinfo     : display driver, native mode and graphics capabilities
+devices     : detected PCI devices and bound drivers (alias: lspci)
 ifconfig    : displays network stack interface configuration
 ping <ip>   : sends ICMP echo requests over network stack
 netstat     : displays active network sockets
@@ -191,6 +199,8 @@ shutdown    : powers off the system";
             serial_println!("{}", msg);
             println!("{}", msg);
         }
+        "devices" | "lspci" => crate::driver::print_devices(),
+        "gfxinfo" => crate::driver::print_graphics(),
         "drivers" => {
             crate::driver::print_drivers();
         }
@@ -532,12 +542,8 @@ fn request_poweroff() -> bool {
     use x86_64::instructions::{interrupts, port::Port};
 
     interrupts::without_interrupts(|| unsafe {
-        let mut address = Port::<u32>::new(0xcf8);
-        let mut data = Port::<u32>::new(0xcfc);
-        let mut read = |offset: u32| {
-            address.write(0x8000_0b00 | offset);
-            data.read()
-        };
+        let controller = crate::pci::Address { bus: 0, slot: 1, function: 3 };
+        let read = |offset: u8| controller.read(offset);
         if read(0) != 0x7113_8086 || read(0x80) & 1 == 0 {
             return false;
         }

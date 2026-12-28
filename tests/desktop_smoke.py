@@ -7,6 +7,11 @@ import tempfile
 import time
 
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from boot_assets import copy_wallpapers
+
+
 def boot(root, terminal, workspace=False):
     log = root / "serial"
     log.write_bytes(b"")
@@ -332,6 +337,7 @@ def main():
         boot_dir.mkdir(parents=True)
         shutil.copy("bootloader/target/x86_64-unknown-uefi/debug/my_bootloader.efi",
                     boot_dir / "BOOTX64.EFI")
+        copy_wallpapers(root / "boot")
         shutil.copy("target/x86_64-open_kernel/debug/open_kernel", root / "boot/kernel.elf")
         (root / "data.img").write_bytes(b"OPENKERNEL-DISK1".ljust(1024 * 1024, b"\0"))
         if os.environ.get("BROWSER_TEST"):

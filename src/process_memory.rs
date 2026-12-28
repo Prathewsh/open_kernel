@@ -93,8 +93,35 @@ fn in_stack(ptr: u64, len: u64) -> bool {
 
 #[no_mangle]
 extern "sysv64" fn user_service(number: u64, ptr: u64, len: u64, dest: u64, capacity: u64) -> i64 {
-    if (11..=15).contains(&number) && !IN_DESKTOP.load(Ordering::Relaxed) {
+    if (11..=18).contains(&number) && !IN_DESKTOP.load(Ordering::Relaxed) {
         return -1;
+    }
+    if number == 17 || number == 18 {
+        return if crate::driver::with_display(|display| {
+            if number == 17 {
+                display.shadow(ptr, len);
+            } else {
+                display.set_clip(ptr, len);
+            }
+        }) {
+            0
+        } else {
+            -1
+        };
+    }
+    if number == 16 {
+        return match ptr {
+            0 => crate::graphics::native_size() as i64,
+            1 => {
+                if crate::driver::configure_display((len >> 32) as usize, len as u32 as usize, dest)
+                {
+                    0
+                } else {
+                    -1
+                }
+            }
+            _ => -1,
+        };
     }
     if number == 15 {
         if capacity != 732 || !in_stack(dest, capacity) {
@@ -105,8 +132,11 @@ extern "sysv64" fn user_service(number: u64, ptr: u64, len: u64, dest: u64, capa
         return crate::vfs::desktop_file(ptr, len as usize, request).unwrap_or(-1);
     }
     if number == 14 {
-        crate::graphics::wallpaper(ptr != 0, len, dest);
-        return 0;
+        return if crate::driver::with_display(|display| display.wallpaper(ptr != 0, len, dest)) {
+            0
+        } else {
+            -1
+        };
     }
     if number == 12 || number == 13 {
         if !in_stack(dest, capacity) || capacity > 1024 {
@@ -123,8 +153,13 @@ extern "sysv64" fn user_service(number: u64, ptr: u64, len: u64, dest: u64, capa
         return crate::graphics::size() as i64;
     }
     if number == 5 {
-        crate::graphics::rect(ptr, len, dest as u32, capacity.min(256) as usize);
-        return 0;
+        return if crate::driver::with_display(|display| {
+            display.fill_rect(ptr, len, dest as u32, capacity.min(256) as usize)
+        }) {
+            0
+        } else {
+            -1
+        };
     }
     if number == 8 {
         let t = crate::rtc::read_rtc();
@@ -174,7 +209,11 @@ extern "sysv64" fn user_service(number: u64, ptr: u64, len: u64, dest: u64, capa
             len as i64
         }
         6 => {
-            crate::graphics::text(dest, text, capacity as u32, (capacity >> 32) as usize);
+            if !crate::driver::with_display(|display| {
+                display.draw_text(dest, text, capacity as u32, (capacity >> 32) as usize)
+            }) {
+                return -1;
+            }
             0
         }
         7 => {

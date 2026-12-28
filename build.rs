@@ -5,20 +5,24 @@ use std::{env, path::PathBuf, process::Command};
 fn font_atlas(bytes: &'static [u8], cell: usize, mono: bool) -> Vec<u8> {
     use ab_glyph::{point, Font, FontRef, ScaleFont};
     let face = FontRef::try_from_slice(bytes).unwrap();
+    let width = if mono { cell / 2 } else { cell };
     let height = if mono {
-        8.0 / face.as_scaled(1.0).h_advance(face.glyph_id('M'))
+        width as f32 / face.as_scaled(1.0).h_advance(face.glyph_id('M'))
     } else {
         cell as f32
     };
     let font = face.as_scaled(height);
-    let width = if mono { 8 } else { cell };
     let baseline = (font.ascent() + (cell as f32 - font.height()) / 2.0).round();
     let mut atlas = Vec::new();
     for c in ' '..='~' {
         let mut glyph = font.scaled_glyph(c);
         glyph.position = point(0.0, baseline);
         let advance = font.h_advance(glyph.id);
-        atlas.push(if mono { 8 } else { advance.round() as u8 });
+        atlas.push(if mono {
+            width as u8
+        } else {
+            advance.round() as u8
+        });
         let offset = atlas.len();
         atlas.resize(offset + width * cell, 0);
         if let Some(outline) = font.outline_glyph(glyph) {
@@ -28,7 +32,7 @@ fn font_atlas(bytes: &'static [u8], cell: usize, mono: bool) -> Vec<u8> {
                 let y = (bounds.min.y as i32 + y as i32) as usize;
                 if x < width && y < cell {
                     // A little extra weight keeps small strokes readable.
-                    let weight = if mono { 1.13 } else { 1.38 };
+                    let weight = 1.06;
                     atlas[offset + y * width + x] = (coverage * weight * 255.0).round() as u8;
                 }
             });
@@ -48,13 +52,32 @@ fn main() {
     ] {
         std::fs::write(out.join(file), data).unwrap();
     }
+    for size in [20, 24, 32] {
+        for (family, face, mono, height) in [
+            ("mono", HACK_REGULAR, true, size),
+            ("ui", UBUNTU_LIGHT, false, size),
+            ("title", UBUNTU_LIGHT, false, size * 2),
+        ] {
+            std::fs::write(
+                out.join(format!("{family}_{height}")),
+                font_atlas(face, height, mono),
+            )
+            .unwrap();
+        }
+    }
     println!("cargo:rerun-if-changed=assets");
     for (source, name) in [
         ("assets/default_dark.png", "dark.rgb"),
         ("assets/default_light.png.png", "light.rgb"),
     ] {
         let wallpaper = image::open(source).unwrap().into_rgb8();
-        // Keep the kernel within the contiguous low-memory UEFI load region.
+        // Preserve the original texture in separately loaded firmware pages.
+        let mut full = Vec::with_capacity(8 + wallpaper.as_raw().len());
+        full.extend_from_slice(&wallpaper.width().to_le_bytes());
+        full.extend_from_slice(&wallpaper.height().to_le_bytes());
+        full.extend_from_slice(wallpaper.as_raw());
+        std::fs::write(out.join(name.replace(".rgb", ".wall")), full).unwrap();
+        // Small embedded fallback for boot volumes without the texture files.
         let wallpaper =
             image::imageops::resize(&wallpaper, 960, 540, image::imageops::FilterType::Triangle);
         std::fs::write(out.join(name), wallpaper.as_raw()).unwrap();
@@ -89,7 +112,7 @@ fn main() {
         }
         pixel[3] = coverage;
     }
-    let sprite = image::imageops::resize(&outlined, 38, 38, image::imageops::FilterType::Triangle);
+    let sprite = image::imageops::resize(&outlined, 30, 30, image::imageops::FilterType::Triangle);
     std::fs::write(out.join("cursor.rgba"), sprite.as_raw()).unwrap();
     let sysroot = Command::new(env::var_os("RUSTC").unwrap())
         .args(["--print", "sysroot"])
@@ -110,7 +133,7 @@ fn main() {
                 "-mno-red-zone",
                 "-mgeneral-regs-only",
                 "-mcmodel=large",
-                "-Os",
+                "-Oz",
                 "-c"
             ])
             .arg(format!("apps/{name}.{ext}"))
@@ -127,5 +150,11 @@ fn main() {
             .status()
             .unwrap()
             .success());
+        let elf = std::fs::read(out.join(name)).unwrap();
+        let segment_size = u64::from_le_bytes(elf[104..112].try_into().unwrap());
+        assert!(
+            segment_size <= 32768,
+            "{name} exceeds the kernel's 32 KiB user-code region ({segment_size} bytes)"
+        );
     }
 }

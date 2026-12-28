@@ -39,7 +39,7 @@ static void select_entry(int i) {
     }
 }
 static void button(int x, int y, int w, const char *s, int active) {
-    box(x, y, w, 26, active ? ACCENT : 0xe8e9f5, 6);
+    box(x, y, w, 26, active ? ACCENT : 0x3a484c, 6);
     centered(x + w / 2, y + 5, s, active ? WHITE : INK);
 }
 static const char *operation(int mode) {
@@ -58,7 +58,8 @@ static const char *operation(int mode) {
         return "Edit text";
     }
 }
-static int scroll_files(int ticks, int x, int y) {
+static int scroll_files(int ticks, int x, int y, int w, int h) {
+    int list_rows = (h-170)/25, preview_cols = (w-344)/8, preview_rows = (h-202)/18;
     if (F->mode == SAVE) {
         int old = F->editor_back;
         F->editor_back = clamp(old - ticks * 3, 0, F->editor_max);
@@ -66,14 +67,14 @@ static int scroll_files(int ticks, int x, int y) {
     }
     if (F->mode)
         return 0;
-    if (F->kind == 1 && x >= 318 && y >= 122 && y < 278) {
-        int rows = (length(F->text) + 26) / 27;
+    if (F->kind == 1 && x >= 318 && y >= 122 && y < h-42) {
+        int rows = (length(F->text) + preview_cols-1) / preview_cols;
         int old = F->preview_row;
-        F->preview_row = clamp(old + ticks * 2, 0, rows > 6 ? rows - 6 : 0);
+        F->preview_row = clamp(old + ticks * 2, 0, rows > preview_rows ? rows-preview_rows : 0);
         return old != F->preview_row;
     }
     int old = F->first;
-    while (ticks > 0 && entry(F->first + 6) > 0) {
+    while (ticks > 0 && entry(F->first + list_rows) > 0) {
         F->first++;
         ticks--;
     }
@@ -81,16 +82,18 @@ static int scroll_files(int ticks, int x, int y) {
         F->first = clamp(F->first + ticks, 0, F->first);
     return old != F->first;
 }
-static void draw_files(int x, int y) {
+static void draw_files(int x, int y, int w, int h) {
+    int list_rows = (h-170)/25, preview_cols = (w-344)/8, preview_rows = (h-202)/18;
+    int editor_cols = (w-56)/8, editor_rows = (h-176)/16;
     if (F->mode) {
         label(x + 20, y + 60, operation(F->mode), ACCENT, 1);
         if (F->mode == SAVE) {
             mono(x + 148, y + 60, F->selected, INK, 1);
-            box(x + 16, y + 84, 528, 164, WHITE, 8);
+            box(x + 16, y + 84, w-32, h-156, 0x1c2629, 8);
             int row = 0, col = 0;
             for (int pass = 0; pass < 2; pass++) {
                 if (pass) {
-                    F->editor_max = row > 8 ? row - 8 : 0;
+                    F->editor_max = row >= editor_rows ? row-editor_rows+1 : 0;
                     F->editor_back = clamp(F->editor_back, 0, F->editor_max);
                 }
                 int skip = F->editor_max - F->editor_back;
@@ -98,14 +101,14 @@ static void draw_files(int x, int y) {
                 // Submit a visible line at a time, not one interrupt per letter.
                 for (int i = 0; F->text[i];) {
                     int start = i;
-                    while (F->text[i] && F->text[i] != '\n' && i - start < 63)
+                    while (F->text[i] && F->text[i] != '\n' && i - start < editor_cols)
                         i++;
                     col = i - start;
-                    if (pass && col && row >= skip && row < skip + 9)
+                    if (pass && col && row >= skip && row < skip + editor_rows)
                         call(6, (U)&F->text[start], col, pair(x + 24, y + 92 + 16 * (row - skip)),
                              pair(1, INK));
-                    if (col == 63 || F->text[i] == '\n') {
-                        if (col < 63)
+                    if (col == editor_cols || F->text[i] == '\n') {
+                        if (col < editor_cols)
                             i++;
                         row++;
                         col = 0;
@@ -121,18 +124,18 @@ static void draw_files(int x, int y) {
                       : "Name (1-32 letters, digits, dots, underscores or hyphens)",
                   INK, 1);
             if (F->mode != DELETE_ITEM) {
-                box(x + 20, y + 128, 520, 40, WHITE, 6);
+                box(x + 20, y + 128, w-40, 40, 0x1c2629, 6);
                 mono(x + 30, y + 140, F->input, INK, 1);
                 box(x + 30 + 8 * length(F->input), y + 140, 2, 16, ACCENT, 0);
             }
         }
-        button(x + 340, y + 270, 92, "Cancel", 0);
-        button(x + 440, y + 270, 100,
+        button(x + w - 220, y + h - 50, 92, "Cancel", 0);
+        button(x + w - 120, y + h - 50, 100,
                F->mode == SAVE          ? "Save"
                : F->mode == DELETE_ITEM ? "Delete"
                                         : "OK",
                1);
-        label(x + 16, y + 275,
+        label(x + 16, y + h - 45,
               F->error          ? "Failed. Check name, space or contents."
               : F->mode == SAVE ? "Enter adds a line. Click Save."
                                 : "Enter confirms. Esc cancels.",
@@ -147,10 +150,10 @@ static void draw_files(int x, int y) {
                            "Copy",   "Cut",      "Paste", "Delete"};
     for (int i = 0; i < 8; i++)
         button(x + 10 + i * 68, y + 88, 66, tools[i], i == 2 && F->kind);
-    box(x + 10, y + 122, 302, 156, WHITE, 8);
-    box(x + 318, y + 122, 232, 156, 0xeeedfc, 8);
+    box(x + 10, y + 122, 302, h-164, 0x1c2629, 8);
+    box(x + 318, y + 122, w-328, h-164, 0x303d41, 8);
     int count = 0;
-    for (; count < 6; count++) {
+    for (; count < list_rows; count++) {
         int kind = entry(F->first + count);
         if (kind <= 0)
             break;
@@ -160,7 +163,7 @@ static void draw_files(int x, int y) {
         while (name[same] && name[same] == F->selected[same])
             same++;
         if (!name[same] && !F->selected[same])
-            box(x + 12, yy, 298, 24, 0xdedbff, 5);
+            box(x + 12, yy, 298, 24, 0x3b5550, 5);
         box(x + 20, yy + 6, 14, 12, kind == 2 ? 0xe6a33c : 0x5999ec, 2);
         if (kind == 2)
             box(x + 20, yy + 4, 7, 4, 0xe6a33c, 1);
@@ -169,40 +172,44 @@ static void draw_files(int x, int y) {
     if (!count)
         label(x + 26, y + 146, "No items", MUTED, 1);
     if (F->kind == 1) {
-        char preview[163];
-        const char *start = F->text + 27 * F->preview_row;
+        char preview[477];
+        int total = length(F->text);
+        int max_row = (total+preview_cols-1)/preview_cols-preview_rows;
+        F->preview_row = clamp(F->preview_row, 0, max_row > 0 ? max_row : 0);
+        const char *start = F->text + preview_cols * F->preview_row;
         int i = 0;
-        for (; i < 162 && start[i]; i++)
+        for (; i < 476 && i < preview_cols*preview_rows && start[i]; i++)
             preview[i] = start[i] == '\n' ? ' ' : start[i];
         preview[i] = 0;
-        lines(x + 326, y + 136, preview, 27, 6);
-        number(x + 326, y + 250, length(F->text), ACCENT, 1);
-        label(x + 360, y + 250, "bytes", MUTED, 1);
+        lines(x + 326, y + 136, preview, preview_cols, preview_rows);
+        number(x + 326, y + h - 70, length(F->text), ACCENT, 1);
+        label(x + 360, y + h - 70, "bytes", MUTED, 1);
     } else
         label(x + 330, y + 140,
               F->kind == 2   ? "Folder  /  Open to browse"
               : F->kind == 3 ? "Preview unavailable"
                              : "Select an item",
               MUTED, 1);
-    button(x + 12, y + 282, 66, "< Prev", 0);
-    button(x + 86, y + 282, 66, "Next >", 0);
-    label(x + 168, y + 287,
+    button(x + 12, y + h - 38, 66, "< Prev", 0);
+    button(x + 86, y + h - 38, 66, "Next >", 0);
+    label(x + 168, y + h - 33,
           F->error  ? "Unavailable. Check selection or disk."
           : F->clip ? "Clipboard ready. Choose Paste."
                     : "Select an item, then Open or Enter.",
           MUTED, 1);
 }
-static void files_input(int key, int click, int x, int y) {
+static void files_input(int key, int click, int x, int y, int w, int h) {
+    int list_rows = (h-170)/25;
     int mode = F->mode;
     F->error = 0;
     if (mode) {
-        if (key == 27 || (click && y >= 270 && y < 296 && x >= 340 && x < 432)) {
+        if (key == 27 || (click && y >= h-50 && y < h-24 && x >= w-220 && x < w-128)) {
             F->mode = 0;
             if (mode == SAVE)
                 deselect();
             return;
         }
-        if ((key == 13 && mode != SAVE) || (click && y >= 270 && y < 296 && x >= 440 && x < 540)) {
+        if ((key == 13 && mode != SAVE) || (click && y >= h-50 && y < h-24 && x >= w-120 && x < w-20)) {
             char path[256];
             F->error = 1;
             if (mode == SAVE) {
@@ -256,15 +263,15 @@ static void files_input(int key, int click, int x, int y) {
         deselect();
         return;
     }
-    if (click && x >= 10 && x < 312 && y >= 124 && y < 274) {
+    if (click && x >= 10 && x < 312 && y >= 124 && y < 124+list_rows*25) {
         select_entry(F->first + (y - 124) / 25);
         return;
     }
-    if (click && y >= 282 && y < 308 && x >= 12 && x < 152) {
+    if (click && y >= h-38 && y < h-12 && x >= 12 && x < 152) {
         if (x < 80 && F->first)
-            F->first = clamp(F->first - 6, 0, F->first);
-        if (x >= 86 && entry(F->first + 6) > 0)
-            F->first += 6;
+            F->first = clamp(F->first - list_rows, 0, F->first);
+        if (x >= 86 && entry(F->first + list_rows) > 0)
+            F->first += list_rows;
         F->kind = 0;
         F->selected[0] = 0;
         return;

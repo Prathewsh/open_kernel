@@ -27,11 +27,11 @@ mkdir -p "${MNT_DIR}/EFI/BOOT"
 cp "${BOOTLOADER_DIR}/target/x86_64-unknown-uefi/debug/my_bootloader.efi" "${MNT_DIR}/EFI/BOOT/BOOTX64.EFI"
 
 # Copy the kernel to the root of the virtual partition
-cp target/x86_64-open_kernel/debug/open_kernel "${MNT_DIR}/kernel.elf"
+python3 boot_assets.py "${MNT_DIR}"
 
 echo "🚀 Starting Open Os in QEMU..."
-echo "UEFI menu: 1 Desktop (default) | 2 Terminal"
-echo "Click Start for apps and power options. Press 4 for Terminal. Esc opens the full-screen shell."
+echo "UEFI menu: 1 Desktop (default) | 2 Terminal | 3 Hardware display resolution"
+echo "Click Applications for apps and power options. Right-click the desktop for Refresh and Display settings. Press 4 for Terminal. Esc opens the full-screen shell."
 echo "    Press Ctrl-C to stop QEMU."
 # Note: You need the OVMF UEFI firmware. 
 # macOS: brew install qemu (includes OVMF) -> /opt/homebrew/share/qemu/edk2-x86_64-code.fd
@@ -60,4 +60,5 @@ python3 web_bridge.py qemu-system-x86_64 \
     -drive if=ide,index=1,format=raw,file="${DATA_IMG}" \
     -serial stdio \
     -machine pc \
+    -m 512M -vga std -global VGA.vgamem_mb=64 \
     -k en-us 2>&1 | tee serial.log

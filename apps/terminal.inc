@@ -25,7 +25,7 @@ static void append(const char *s, int n) {
             next_row();
             continue;
         }
-        if (T->column == T->cols)
+        if (T->column >= T->cols)
             next_row();
         char *row = T->rows[(T->first + T->count - 1) % ROWS];
         row[T->column++] = (c >= 32 && c < 127) ? c : ' ';
@@ -115,13 +115,17 @@ static int edit(int key) {
 #define FG 0xe8e9ed
 typedef struct { int x, y, w, h; } Frame;
 static Frame terminal_frame(int w, int h) {
-    T->cols = w >= 1024 ? 120 : (w - 64) / 8;
-    int rows = (h - 194) / 16;
-    if (!T->zoom && rows > 30)
-        rows = 30;
-    T->visible = rows - 1;
-    int tw = T->cols * 8 + 36, th = 48 + rows * 16;
-    return (Frame){(w - tw) / 2, (h - th) / 2 - 30, tw, th};
+    int cols = w >= 1024 ? 120 : (w-64)/8;
+    int rows = (h-194)/16;
+    if (!T->zoom && rows > 30) rows = 30;
+    int tw = cols*8+36, th = 48+rows*16;
+    return (Frame){(w-tw)/2, (h-th)/2-30, tw, th};
+}
+static void terminal_layout(Frame f) {
+    T->cols = clamp((f.w-36)/8, 20, 120);
+    T->visible = clamp((f.h-48)/16-1, 1, ROWS-1);
+    int max = output_rows() > T->visible ? output_rows()-T->visible : 0;
+    T->scroll = clamp(T->scroll, 0, max);
 }
 static void traffic_light(int x, int y, Color color, Color shine) {
     box(x, y, 14, 14, color, 7);
@@ -139,7 +143,7 @@ static void draw_terminal(Frame f, int update) {
     int start = end > T->visible ? end - T->visible : 0;
     int input_y = y + 40 + (end - start) * 16;
     if (update == FULL_WINDOW) {
-        box(x + 2, y + 5, f.w, f.h, 0x12151c, 14);
+        shadow(x, y, f.w, f.h);
         box(x, y, f.w, f.h, 0x505156, 13);
         box(x + 1, y + 1, f.w - 2, f.h - 2, BODY, 12);
         box(x + 1, y + 1, f.w - 2, 31, 0x202020, 12);
@@ -164,10 +168,14 @@ static void draw_terminal(Frame f, int update) {
         int offset = total > T->visible ? (track - thumb) * start / (total - T->visible) : 0;
         box(right - 16, y + 34, 14, f.h - 44, 0x1d1f23, 3);
         box(right - 14, y + 36 + offset, 10, thumb, 0x43464b, 5);
-        for (int i = start; i < end; i++)
-            mono(x + 10, y + 40 + (i - start) * 16, T->rows[(T->first + i) % ROWS], FG, 1);
+        for (int i = start; i < end; i++) {
+            char *row = T->rows[(T->first+i)%ROWS];
+            int n = length(row); if (n > T->cols) n = T->cols;
+            call(6, (U)row, n, pair(x+10, y+40+(i-start)*16), pair(1, FG));
+        }
     }
     box(x + 10, input_y, T->cols * 8, 16, BODY, 0);
+    resize_grip(x, y, f.w, f.h);
     int prefix = length(T->prompt);
     mono(x + 10, input_y, T->prompt, FG, 1);
     int width = T->cols - prefix;

@@ -58,12 +58,14 @@ struct Packet {
     id: u8,
     count: usize,
     down: bool,
+    right: bool,
 }
 static PACKET: Mutex<Packet> = Mutex::new(Packet {
     bytes: [0; 4],
     id: 0,
     count: 0,
     down: false,
+    right: false,
 });
 pub fn byte(value: u8) {
     let mut p = PACKET.lock();
@@ -78,20 +80,27 @@ pub fn byte(value: u8) {
         return;
     }
     let [flags, x, y, z] = p.bytes;
+    let right = flags & 2 != 0;
+    let right_press = right && !p.right;
+    p.right = right;
     let down = flags & 1 != 0;
     use crate::interrupts::PointerAction::*;
-    let action = match (p.down, down) {
-        (false, false) => Move,
-        (false, true) => Press,
-        (true, true) => Drag,
-        (true, false) => Release,
+    let action = if right_press {
+        RightPress
+    } else {
+        match (p.down, down) {
+            (false, false) => Move,
+            (false, true) => Press,
+            (true, true) => Drag,
+            (true, false) => Release,
+        }
     };
     p.down = down;
     if flags & 0xc0 != 0 {
-        if matches!(action, Press | Release) {
+        if matches!(action, Press | Release | RightPress) {
             crate::interrupts::pointer(0, 0, action);
         }
-    } else if matches!(action, Press | Release) || x != 0 || y != 0 {
+    } else if matches!(action, Press | Release | RightPress) || x != 0 || y != 0 {
         let dx = x as i32 - ((flags as i32 & 16) << 4);
         let dy = ((flags as i32 & 32) << 3) - y as i32;
         crate::interrupts::pointer(dx, dy, action);

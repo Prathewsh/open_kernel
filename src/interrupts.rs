@@ -138,6 +138,7 @@ pub enum PointerAction {
     Press = 1,
     Drag = 2,
     Release = 3,
+    RightPress = 4,
 }
 
 pub fn pointer(x: i32, y: i32, action: PointerAction) {
