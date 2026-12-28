@@ -13,15 +13,13 @@ The Browser screenshot uses clearly marked offline demonstration results.*
 
 ## Development progress
 
-| Subsystem | Progress |
-| --- | --- |
-| Storage & FS | `░░░░░░░░░░` 5% |
-| Drivers & PCI | `░░░░░░░░░░` 1.6% |
-| Graphics & HiDPI | `░░░░░░░░░░` 3% |
-| Kernel & Boot | `█░░░░░░░░░` 10% |
-| Native Gaming | `░░░░░░░░░░` 0.1% |
-| Networking | `░░░░░░░░░░` 2% |
-| Desktop UI | `░░░░░░░░░░` 0.2% |
+```mermaid
+xychart-beta
+    title "Open Os Progress (%)"
+    x-axis [Kernel, Storage, Graphics, Network, Drivers, Desktop, Gaming]
+    y-axis "Completion (%)" 0 --> 12
+    bar [10, 5, 3, 2, 1.6, 0.2, 0.1]
+```
 
 ## Documentation
 
