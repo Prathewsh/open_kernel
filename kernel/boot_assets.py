@@ -8,7 +8,7 @@ import sys
 
 def copy_wallpapers(destination):
     result = subprocess.run(["cargo", "build", "--message-format=json"],
-                            check=True, stdout=subprocess.PIPE, text=True)
+                            cwd="kernel", check=True, stdout=subprocess.PIPE, text=True)
     asset_dir = None
     for line in result.stdout.splitlines():
         message = json.loads(line)
@@ -29,4 +29,4 @@ if __name__ == "__main__":
         raise SystemExit("Usage: python3 boot_assets.py BOOT_VOLUME_DIRECTORY")
     destination = Path(sys.argv[1])
     copy_wallpapers(destination)
-    shutil.copy("target/x86_64-open_kernel/debug/open_kernel", destination / "kernel.elf")
+    shutil.copy("kernel/target/x86_64-open_kernel/debug/open_kernel", destination / "kernel.elf")

@@ -61,10 +61,5 @@ InterruptStackFrame {
 [OK] interrupts enabled — scheduler running
 [OK] shell ready
 [OK] desktop ready (ring 3)
-root:/> [display] desktop 1600x900, zoom 100%, canvas 1600x900
-gui go youtube
-gui go youtube
-gui link 000
-gui back
-shutdown
+root:/> shutdown
 shutting down system...

@@ -2,7 +2,7 @@
 set -eo pipefail
 
 # Define directories and outputs
-BOOTLOADER_DIR="bootloader"
+BOOTLOADER_DIR="kernel/bootloader"
 BUILD_DIR="build"
 MNT_DIR="${BUILD_DIR}/mnt"
 
@@ -10,12 +10,10 @@ MNT_DIR="${BUILD_DIR}/mnt"
 mkdir -p "${BUILD_DIR}"
 
 echo "🔨 Building the kernel..."
-cargo build
+(cd kernel && cargo build)
 
 echo "🔨 Building the UEFI bootloader..."
-cd "${BOOTLOADER_DIR}"
-cargo build --target x86_64-unknown-uefi
-cd ..
+(cd "${BOOTLOADER_DIR}" && cargo build --target x86_64-unknown-uefi)
 
 echo "📁 Copying files to the disk directory..."
 # Use QEMU's virtual FAT driver instead of building a raw image with mtools
@@ -27,7 +25,7 @@ mkdir -p "${MNT_DIR}/EFI/BOOT"
 cp "${BOOTLOADER_DIR}/target/x86_64-unknown-uefi/debug/my_bootloader.efi" "${MNT_DIR}/EFI/BOOT/BOOTX64.EFI"
 
 # Copy the kernel to the root of the virtual partition
-python3 boot_assets.py "${MNT_DIR}"
+python3 kernel/boot_assets.py "${MNT_DIR}"
 
 echo "🚀 Starting Open Os in QEMU..."
 echo "UEFI menu: 1 Desktop (default) | 2 Terminal | 3 Hardware display resolution"
@@ -54,7 +52,7 @@ if [ ! -e "$DATA_IMG" ]; then
     dd if=/dev/zero of="$DATA_IMG" bs=512 seek=2047 count=1 conv=notrunc 2>/dev/null
 fi
 
-python3 web_bridge.py qemu-system-x86_64 \
+python3 os/web_bridge.py qemu-system-x86_64 \
     -drive if=pflash,format=raw,readonly=on,file="${OVMF_PATH}" \
     -drive format=raw,file=fat:rw:"${MNT_DIR}" \
     -drive if=ide,index=1,format=raw,file="${DATA_IMG}" \

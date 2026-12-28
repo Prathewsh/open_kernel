@@ -313,7 +313,7 @@ def main():
         shutil.copy("bootloader/target/x86_64-unknown-uefi/debug/my_bootloader.efi",
                     boot_dir / "BOOTX64.EFI")
         copy_wallpapers(root / "boot")
-        shutil.copy("target/x86_64-open_kernel/debug/open_kernel", root / "boot/kernel.elf")
+        shutil.copy("kernel/target/x86_64-open_kernel/debug/open_kernel", root / "boot/kernel.elf")
         (root / "data.img").write_bytes(b"OPENKERNEL-DISK1".ljust(1024 * 1024, b"\0"))
         boot(root, False)
 

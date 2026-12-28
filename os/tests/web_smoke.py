@@ -46,7 +46,7 @@ def main():
         shutil.copy("bootloader/target/x86_64-unknown-uefi/debug/my_bootloader.efi",
                     boot / "BOOTX64.EFI")
         copy_wallpapers(disk)
-        shutil.copy("target/x86_64-open_kernel/debug/open_kernel", disk / "kernel.elf")
+        shutil.copy("kernel/target/x86_64-open_kernel/debug/open_kernel", disk / "kernel.elf")
         args = [
             "qemu-system-x86_64", "-display", "none", "-monitor", "none",
             "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}",

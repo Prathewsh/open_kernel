@@ -42,7 +42,7 @@ fn font_atlas(bytes: &'static [u8], cell: usize, mono: bool) -> Vec<u8> {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed=apps");
+    println!("cargo:rerun-if-changed=../os/apps");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
     for (file, data) in [
@@ -65,10 +65,10 @@ fn main() {
             .unwrap();
         }
     }
-    println!("cargo:rerun-if-changed=assets");
+    println!("cargo:rerun-if-changed=../os/assets");
     for (source, name) in [
-        ("assets/default_dark.png", "dark.rgb"),
-        ("assets/default_light.png.png", "light.rgb"),
+        ("../os/assets/default_dark.png", "dark.rgb"),
+        ("../os/assets/default_light.png.png", "light.rgb"),
     ] {
         let wallpaper = image::open(source).unwrap().into_rgb8();
         // Preserve the original texture in separately loaded firmware pages.
@@ -82,7 +82,7 @@ fn main() {
             image::imageops::resize(&wallpaper, 960, 540, image::imageops::FilterType::Triangle);
         std::fs::write(out.join(name), wallpaper.as_raw()).unwrap();
     }
-    let mut cursor = image::open("assets/cursor.ico").unwrap().into_rgba8();
+    let mut cursor = image::open("../os/assets/cursor.ico").unwrap().into_rgba8();
     // Premultiply alpha before filtering the transparent padding and edges.
     for p in cursor.pixels_mut() {
         let alpha = p[3] as u16;
@@ -136,14 +136,14 @@ fn main() {
                 "-Oz",
                 "-c"
             ])
-            .arg(format!("apps/{name}.{ext}"))
+            .arg(format!("../os/apps/{name}.{ext}"))
             .arg("-o")
             .arg(&obj)
             .status()
             .expect("install clang to assemble user applications")
             .success());
         assert!(Command::new(&linker)
-            .args(["-flavor", "gnu", "-T", "apps/user.ld"])
+            .args(["-flavor", "gnu", "-T", "../os/apps/user.ld"])
             .arg(obj)
             .arg("-o")
             .arg(out.join(name))

@@ -113,7 +113,7 @@ def main():
         efi = volume / "EFI/BOOT"
         efi.mkdir(parents=True)
         copy_wallpapers(volume)
-        shutil.copy("target/x86_64-open_kernel/debug/open_kernel", volume / "kernel.elf")
+        shutil.copy("kernel/target/x86_64-open_kernel/debug/open_kernel", volume / "kernel.elf")
         shutil.copy("bootloader/target/x86_64-unknown-uefi/debug/my_bootloader.efi", efi / "BOOTX64.EFI")
         disk = temporary / "data.img"
         seed_disk(disk)
