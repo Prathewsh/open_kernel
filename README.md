@@ -11,6 +11,18 @@ The current x86-64 prototype boots in QEMU with a graphical desktop, a command s
 *Captured from the current QEMU build at 1920×1080 with a temporary sample disk.
 The Browser screenshot uses clearly marked offline demonstration results.*
 
+## Development progress
+
+| Subsystem | Progress |
+| --- | --- |
+| Storage & FS | `░░░░░░░░░░` 5% |
+| Drivers & PCI | `░░░░░░░░░░` 1.6% |
+| Graphics & HiDPI | `░░░░░░░░░░` 3% |
+| Kernel & Boot | `█░░░░░░░░░` 10% |
+| Native Gaming | `░░░░░░░░░░` 0.1% |
+| Networking | `░░░░░░░░░░` 2% |
+| Desktop UI | `░░░░░░░░░░` 0.2% |
+
 ## Documentation
 
 - [Desktop guide](docs/desktop.md) — apps, Files, Notes, Browser, Terminal and full-screen shell
